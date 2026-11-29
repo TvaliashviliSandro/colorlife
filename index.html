@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>Color Life</title>
+  <meta name="theme-color" content="#131519" />
+  <meta name="description" content="Predict the next step: quick Game of Life puzzles, a daily challenge and a 60-second rush." />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Color Life" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="icons/favicon.png" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- ============ Home ============ -->
+  <section id="home" class="screen">
+    <header class="top">
+      <span class="playtest-tag">Playtest build</span>
+      <button class="pill coins" data-shop id="homeCoins"></button>
+    </header>
+
+    <div class="logo">
+      <div class="logo-grid" aria-hidden="true">
+        <i></i><i class="born"></i><i></i>
+        <i></i><i></i><i class="survive"></i>
+        <i class="die"></i><i class="survive"></i><i class="live"></i>
+      </div>
+      <h1>Color Life</h1>
+      <p>Predict the next step</p>
+    </div>
+
+    <nav class="menu">
+      <button class="mode primary" id="playBtn">
+        <span class="mode-icon"><i data-icon="play"></i></span>
+        <span class="mode-text"><b>Play</b><small id="playSub">Choose a difficulty</small></span>
+        <i data-icon="chevron" class="chev"></i>
+      </button>
+      <button class="mode" id="dailyBtn" style="--tint: var(--born)">
+        <span class="mode-icon"><i data-icon="calendar"></i></span>
+        <span class="mode-text"><b>Daily puzzle</b><small id="dailySub"></small></span>
+        <i data-icon="chevron" class="chev"></i>
+      </button>
+      <button class="mode" id="endlessBtn" style="--tint: var(--survive)">
+        <span class="mode-icon"><i data-icon="infinity"></i></span>
+        <span class="mode-text"><b>Endless</b><small id="endlessSub">One pattern, step after step</small></span>
+        <i data-icon="chevron" class="chev"></i>
+      </button>
+      <button class="mode" id="rushBtn" style="--tint: var(--die)">
+        <span class="mode-icon"><i data-icon="bolt"></i></span>
+        <span class="mode-text"><b>Rush</b><small id="rushSub"></small></span>
+        <i data-icon="chevron" class="chev"></i>
+      </button>
+      <button class="mode" id="playgroundBtn" style="--tint: var(--accent2)">
+        <span class="mode-icon"><i data-icon="flask"></i></span>
+        <span class="mode-text"><b>Playground</b><small>Draw cells and watch them evolve</small></span>
+        <i data-icon="chevron" class="chev"></i>
+      </button>
+      <div class="quad">
+        <button class="soft" id="leadersBtn"><i data-icon="trophy"></i><span>Ranks</span></button>
+        <button class="soft" data-shop><i data-icon="bag"></i><span>Shop</span></button>
+        <button class="soft" id="themesBtn"><i data-icon="palette"></i><span>Themes</span></button>
+        <button class="soft" id="rulesBtn"><i data-icon="help"></i><span>Rules</span></button>
+      </div>
+    </nav>
+
+    <div class="stats">
+      <div><span class="stat-icon" style="--tint: var(--die)"><i data-icon="flame"></i></span><b id="statDaily">0</b><small>daily streak</small></div>
+      <div><span class="stat-icon" style="--tint: var(--accent)"><i data-icon="sparkle"></i></span><b id="statPerfect">0</b><small>perfect in a row</small></div>
+      <div><span class="stat-icon" style="--tint: var(--born)"><i data-icon="star"></i></span><b id="statStars">0</b><small>stars</small></div>
+    </div>
+  </section>
+
+  <!-- ============ Game ============ -->
+  <section id="game" class="screen" hidden>
+    <header class="bar">
+      <button class="icon-btn" data-back aria-label="Back"><i data-icon="back"></i></button>
+      <div class="bar-title"><b id="gameTitle"></b><span id="gameSub"></span></div>
+      <button class="icon-btn" data-rules aria-label="Rules"><i data-icon="help"></i></button>
+      <span class="pill" id="gameStatus"></span>
+    </header>
+
+    <p id="hint" class="hint"></p>
+
+    <div class="stage">
+      <div class="board-top">
+        <div class="hearts-row" id="heartsRow" hidden></div>
+        <button class="minimap" id="minimap" aria-label="Starting board. Hold to compare.">
+          <span class="mini-viewport" id="miniViewport"><span id="miniBoard" class="board mini-board"></span></span>
+          <small>Start · hold</small>
+        </button>
+      </div>
+      <div class="board-viewport" id="boardViewport">
+        <div id="board" class="board"></div>
+        <button class="zoom-reset" id="zoomReset" hidden aria-label="Show the whole board"><i data-icon="fit"></i></button>
+        <div class="zoom-tip" id="zoomTip" hidden>
+          <div class="pinch-demo"><i></i><i></i></div>
+          <b>Pinch to zoom</b>
+          <span>Drag with one finger to move around. Pinch out to see the whole board.</span>
+          <button class="primary small" id="zoomTipOk">Got it</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="target-banner" id="targetBanner" hidden>
+      <span id="targetText"></span>
+      <button class="soft small" id="targetFlip" hidden>Column</button>
+      <button class="soft small" id="targetCancel">Cancel</button>
+    </div>
+
+    <div class="abilities" id="abilities"></div>
+
+    <div class="controls" id="controls">
+      <div class="pair">
+        <button class="soft" id="clearBtn"><i data-icon="eraser"></i>Clear</button>
+        <button id="checkBtn" class="primary"><i data-icon="check"></i>Check</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Difficulty picker ============ -->
+  <section id="difficulty" class="screen" hidden>
+    <header class="bar">
+      <button class="icon-btn" data-back aria-label="Back"><i data-icon="back"></i></button>
+      <div class="bar-title"><b>Choose difficulty</b><span>Bigger boards, more blocks</span></div>
+      <button class="pill coins" data-shop id="diffCoins"></button>
+    </header>
+    <div id="diffList" class="diff-list"></div>
+    <button id="openLinkBtn" class="soft wide open-link"><i data-icon="link"></i>Open a puzzle link from a friend</button>
+    <button id="tutorialBtn" class="link center"><i data-icon="book"></i>Replay the tutorial</button>
+  </section>
+
+  <!-- ============ Leaderboard (placeholder players until online leaderboards go live) ============ -->
+  <section id="leaders" class="screen" hidden>
+    <header class="bar">
+      <button class="icon-btn" data-back aria-label="Back"><i data-icon="back"></i></button>
+      <div class="bar-title"><b>Leaderboard</b><span id="leadersSub">Stars earned</span></div>
+      <span></span>
+    </header>
+    <div class="chips" id="leaderTabs"></div>
+    <p class="muted section-note leader-note" id="leaderNote"></p>
+    <ol class="leader-list" id="leaderList"></ol>
+    <div class="leader-me" id="leaderMe" hidden></div>
+    <p class="playtest-note"><i data-icon="sparkle"></i>Playtest: the other players are placeholders. Real rankings go live with online accounts in the store version.</p>
+  </section>
+
+  <!-- ============ Shop (mock purchases for the playtest) ============ -->
+  <section id="shop" class="screen" hidden>
+    <header class="bar">
+      <button class="icon-btn" data-back aria-label="Back"><i data-icon="back"></i></button>
+      <div class="bar-title"><b>Shop</b><span>Test mode: nothing is really charged</span></div>
+      <span class="pill coins" id="shopCoins"></span>
+    </header>
+    <h3 class="section-title">Free coins</h3>
+    <div class="shop-free">
+      <button class="shop-card" id="adCoinsBtn"><span class="mode-icon" style="--tint: var(--accent)"><i data-icon="tv"></i></span><span class="mode-text"><b>Watch an ad</b><small id="adCoinsSub">+50 coins</small></span></button>
+      <button class="shop-card" id="dailyBonusBtn"><span class="mode-icon" style="--tint: var(--survive)"><i data-icon="gift"></i></span><span class="mode-text"><b>Daily bonus</b><small id="dailyBonusSub">+100 coins</small></span></button>
+    </div>
+    <h3 class="section-title">Coin packs</h3>
+    <div class="packs" id="packs"></div>
+    <h3 class="section-title">What coins buy</h3>
+    <ul class="coin-uses">
+      <li><i data-icon="sparkle"></i><span><b>Abilities</b> during a puzzle: Peek, Counter, Paintball, Rocket, Birth scan, Shield</span></li>
+      <li><i data-icon="heart"></i><span><b>Continues</b> when you run out of hearts (after the first free ad)</span></li>
+      <li><i data-icon="palette"></i><span><b>Themes</b> for the board and app</span></li>
+    </ul>
+    <a class="privacy-link" href="https://tvaliashvilisandro.github.io/colorlife/privacy.html" target="_blank" rel="noopener">Privacy policy</a>
+  </section>
+
+  <!-- ============ Playground ============ -->
+  <section id="playground" class="screen playground" hidden>
+    <header class="bar">
+      <button class="icon-btn" data-back aria-label="Back"><i data-icon="back"></i></button>
+      <div class="bar-title"><b>Playground</b><span>Gen <b id="pgGen">0</b> · Cells <b id="pgPop">0</b></span></div>
+      <button class="icon-btn" data-rules aria-label="Rules"><i data-icon="help"></i></button>
+    </header>
+    <div class="pg-stage"><canvas id="pgBoard"></canvas></div>
+    <div class="pg-panel">
+      <div class="pg-buttons">
+        <button id="pgRun" class="primary"><i data-icon="play"></i><span>Start</span></button>
+        <button class="soft" id="pgUndo" title="Undo one step"><i data-icon="undo"></i><span>Undo</span></button>
+        <button class="soft" id="pgNext" title="One step forward"><i data-icon="next"></i><span>Next</span></button>
+        <button class="soft" id="pgRandom"><i data-icon="dice"></i><span>Random</span></button>
+        <button class="soft danger" id="pgReset"><i data-icon="eraser"></i><span>Clear</span></button>
+      </div>
+      <div class="pg-sliders">
+        <label>Speed <span id="pgSpeedLabel">200 ms</span><input id="pgSpeed" type="range" min="0" max="100" value="45" /></label>
+        <label>Zoom<input id="pgZoom" type="range" min="0" max="100" value="60" /></label>
+      </div>
+      <div class="pg-row">
+        <label class="switch"><input id="pgHints" type="checkbox" /><span class="track"></span>Colour hints</label>
+        <span class="pg-legend"><i class="sw survive"></i>stays <i class="sw die"></i>dies <i class="sw born"></i>born</span>
+      </div>
+      <p class="pg-help">Tap to add or remove a cell · drag to move · pinch to zoom</p>
+    </div>
+  </section>
+
+  <!-- ============ Themes ============ -->
+  <section id="themes" class="screen" hidden>
+    <header class="bar"><button class="icon-btn" data-back aria-label="Back"><i data-icon="back"></i></button><div class="bar-title"><b>Themes</b></div><button class="pill coins" data-shop id="themeCoins"></button></header>
+    <h3 class="section-title">Appearance</h3>
+    <div class="appearance" id="appearance"></div>
+    <h3 class="section-title">Colour themes</h3>
+    <p class="muted section-note">Unlock with coins from your stars. More are coming.</p>
+    <div id="themeList" class="theme-list"></div>
+  </section>
+
+  <!-- ============ How to play ============ -->
+  <div id="rules" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="rulesTitle">
+      <button class="icon-btn modal-close" id="rulesClose" aria-label="Close"><i data-icon="close"></i></button>
+      <h2 id="rulesTitle">How to play</h2>
+      <p class="muted">Each cell looks at its 8 neighbours (diagonals too). Predict what every cell does in the next step.</p>
+      <div class="rules-list">
+        <article class="rule" style="--c: var(--die)"><div class="mini"><i></i><i class="on"></i><i></i><i></i><i class="die"></i><i></i><i></i><i></i><i></i></div>
+          <div><h3>Lonely: dies</h3><p>A live cell with <b>0 or 1</b> live neighbours dies.</p></div></article>
+        <article class="rule" style="--c: var(--survive)"><div class="mini"><i class="on"></i><i></i><i></i><i></i><i class="survive"></i><i class="on"></i><i></i><i></i><i></i></div>
+          <div><h3>2 or 3: survives</h3><p>A live cell with <b>2 or 3</b> live neighbours stays alive.</p></div></article>
+        <article class="rule" style="--c: var(--die)"><div class="mini"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i class="die"></i><i></i><i class="on"></i><i></i><i class="on"></i></div>
+          <div><h3>Crowded: dies</h3><p>A live cell with <b>4 or more</b> live neighbours dies.</p></div></article>
+        <article class="rule" style="--c: var(--born)"><div class="mini"><i class="on"></i><i></i><i class="on"></i><i></i><i class="born"></i><i></i><i></i><i class="on"></i><i></i></div>
+          <div><h3>Exactly 3: born</h3><p>An empty cell with <b>exactly 3</b> live neighbours comes to life.</p></div></article>
+      </div>
+      <h3 class="modes-title">How to answer</h3>
+      <ul class="taps">
+        <li><span class="tap-demo"><i class="on"></i><i data-icon="chevron" class="tiny"></i><i class="die">✕</i></span><span>Tap a live cell once: it <b>dies</b></span></li>
+        <li><span class="tap-demo"><i class="on"></i><i data-icon="chevron" class="tiny"></i><i class="survive">●</i></span><span>Tap it twice: it <b>survives</b>. Optional: unmarked live cells already count as surviving</span></li>
+        <li><span class="tap-demo"><i></i><i data-icon="chevron" class="tiny"></i><i class="born">+</i></span><span>Tap an empty cell: it's <b>born</b></span></li>
+        <li><span class="tap-demo zoom-demo"><i data-icon="search"></i></span><span>Big board? <b>Pinch to zoom</b> in, drag to move, pinch out to see it all</span></li>
+      </ul>
+      <h3 class="modes-title">Abilities</h3>
+      <ul class="modes" id="abilityHelp"></ul>
+      <h3 class="modes-title">Modes</h3>
+      <ul class="modes">
+        <li><span class="mode-dot"><i data-icon="play"></i></span><span><b>Play</b> Pick a difficulty from Very easy to Extreme: harder means a bigger board with more blocks. Each puzzle gives you 3 hearts; every Check with mistakes costs one, and the wrong cells get flagged so you can fix them. Your stars are the hearts you have left.</span></li>
+        <li><span class="mode-dot" style="--tint: var(--survive)"><i data-icon="infinity"></i></span><span><b>Endless</b> Your answer becomes the next puzzle, so you follow one pattern step after step. You have 3 hearts for the whole run. Here the board's edge is a wall: nothing exists outside it.</span></li>
+        <li><span class="mode-dot" style="--tint: var(--born)"><i data-icon="calendar"></i></span><span><b>Daily</b> Everyone gets the same puzzle today. Share your result and keep your streak.</span></li>
+        <li><span class="mode-dot" style="--tint: var(--die)"><i data-icon="bolt"></i></span><span><b>Rush</b> Solve as many as you can in 60 seconds. Only perfect answers count, and abilities are off.</span></li>
+        <li><span class="mode-dot" style="--tint: var(--accent2)"><i data-icon="flask"></i></span><span><b>Playground</b> Free play, no scores. Draw any pattern on an endless board and press Start to watch the rules play out.
+          Use Next and Undo to go one step at a time, and turn on Colour hints to see what survives, dies and is born next.
+          A good place to practise, test a guess, or just watch famous patterns like the glider walk across the board.</span></li>
+      </ul>
+      <button class="soft wide intro-again" id="introAgain"><i data-icon="sparkle"></i>What is this game?</button>
+      <button class="primary wide" id="rulesOk">Got it</button>
+    </div>
+  </div>
+
+  <!-- ============ Tutorial lesson popup ============ -->
+  <div id="lesson" class="modal lesson" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="lessonTitle">
+      <p class="lesson-step" id="lessonStep">Lesson 1 of 5</p>
+      <h2 id="lessonTitle"></h2>
+      <div class="lesson-example" id="lessonExample"></div>
+      <p class="lesson-body" id="lessonBody"></p>
+      <div class="lesson-how" id="lessonHow"></div>
+      <button class="primary wide big-btn" id="lessonGo">Let's try</button>
+    </div>
+  </div>
+
+  <!-- ============ Out of hearts: continue ============ -->
+  <div id="continueModal" class="modal" hidden>
+    <div class="modal-card center-card">
+      <div class="empty-icon"><i data-icon="heart"></i></div>
+      <h2>Out of hearts</h2>
+      <p class="muted" id="continueText">Continue with 1 more heart?</p>
+      <button class="primary wide big-btn" id="continueBtn"></button>
+      <button class="soft wide" id="giveUpBtn">Give up and see the answer</button>
+    </div>
+  </div>
+
+  <!-- ============ Fake ad (playtest) ============ -->
+  <div id="adModal" class="ad-modal" hidden>
+    <div class="ad-top"><span class="ad-tag">Ad · TEST</span><span id="adTimer">5</span></div>
+    <div class="ad-body">
+      <div class="ad-art"><i data-icon="sparkle"></i></div>
+      <h2 id="adTitle">Totally Real Game 3</h2>
+      <p id="adText">This is a placeholder for a rewarded video ad. In the real app a 15–30 second ad plays here.</p>
+      <span class="ad-fake-btn">Install</span>
+    </div>
+    <button class="primary wide big-btn" id="adClose" disabled>Close ad and get reward</button>
+  </div>
+
+  <!-- ============ Fake Google Play purchase sheet (playtest) ============ -->
+  <div id="buyModal" class="modal sheet" hidden>
+    <div class="buy-sheet">
+      <div class="buy-head"><span class="buy-logo"><i data-icon="bag"></i></span><b>Test purchase</b><span class="ad-tag">TEST</span></div>
+      <div class="buy-item"><span><b id="buyName"></b><small>Color Life</small></span><b id="buyPrice"></b></div>
+      <p class="muted small-print">Web playtest: no money is charged. In the Android app, purchases go through the store's own payment screen.</p>
+      <button class="primary wide big-btn" id="buyGo">Buy</button>
+      <button class="soft wide" id="buyCancel">Cancel</button>
+    </div>
+  </div>
+
+  <!-- ============ End of puzzle ============ -->
+  <div id="endModal" class="modal" hidden>
+    <div class="modal-card end-card">
+      <div class="stars" id="endStars"><i data-icon="star"></i><i data-icon="star"></i><i data-icon="star"></i></div>
+      <h2 id="endTitle"></h2>
+      <p class="muted" id="endText"></p>
+
+      <div id="endPreview" class="end-window">
+        <canvas id="endSim"></canvas>
+        <div class="speed" id="simSpeed" role="group" aria-label="Replay speed">
+          <button data-s="0.5">0.5×</button><button data-s="1">1×</button><button data-s="2">2×</button><button data-s="3">3×</button>
+        </div>
+        <div class="end-sim-bar">
+          <small id="endSimCaption"></small>
+          <button class="link" id="endReplay"><i data-icon="replay"></i>Watch again</button>
+        </div>
+      </div>
+
+      <div id="endReview" class="end-window review" hidden>
+        <div class="review-nav">
+          <button class="icon-btn" id="revPrev" aria-label="Previous"><i data-icon="back"></i></button>
+          <b id="revTitle"></b>
+          <button class="icon-btn" id="revNext" aria-label="Next"><i data-icon="chevron"></i></button>
+        </div>
+        <div id="revBoard" class="board review-board"></div>
+        <p class="review-why" id="revWhy"></p>
+      </div>
+
+      <div class="end-coins" id="endCoins"></div>
+      <button class="soft wide" id="endMistakes"><i data-icon="flag"></i><span id="endMistakesLabel">Check mistakes</span></button>
+      <button class="soft wide challenge" id="endChallenge" hidden><i data-icon="share"></i>Challenge a friend with this puzzle</button>
+      <div class="pair" id="endButtons"></div>
+    </div>
+  </div>
+
+  <!-- ============ Intro: what the game is and why ============ -->
+  <div id="intro" class="modal intro" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="introTitle">
+      <p class="lesson-step" id="introStep"></p>
+      <h2 id="introTitle"></h2>
+      <div class="intro-demo" id="introDemo"></div>
+      <p class="intro-caption" id="introCaption"></p>
+      <p class="lesson-body" id="introBody"></p>
+      <div class="intro-dots" id="introDots"></div>
+      <div class="pair">
+        <button class="soft" id="introBack">Back</button>
+        <button class="primary" id="introNext">Next</button>
+      </div>
+      <button class="link center" id="introSkip">Skip</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <!-- Blocks extra taps while a page changes; the spinner only shows if it takes a moment. -->
+  <div id="loader" class="loader" hidden><span class="spinner"></span></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
