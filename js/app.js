@@ -3,7 +3,7 @@
 // and every player gets a big pile of coins to try abilities and continues.
 import {
   DIFFICULTIES, difficulty, TUTORIAL, fromTutorial, makePuzzle, puzzleShape, dailyPuzzle, rushConfig, grade,
-  endlessStart, endlessRound, ENDLESS_SIZE, encodePuzzle, decodePuzzle, findPuzzleCode,
+  endlessStart, endlessRound, ENDLESS_SIZE, puzzleCode, readPuzzleCode, newSeed,
 } from "./puzzles.js";
 import { key, parse, neighbours, step } from "./life.js";
 import * as store from "./store.js";
@@ -14,11 +14,11 @@ import { icon, hydrateIcons } from "./icons.js";
 import { NATIVE, initAds, showRewardedAd, initBilling, PACKS, priceOf, buyPack as buyPackNative } from "./monetize.js";
 
 const $ = (id) => document.getElementById(id);
-const SITE = "https://tvaliashvilisandro.github.io/colorlife/";
 const RUSH_MS = 60_000;
 const HEARTS = 3;
 const AD_COINS = 50, AD_COINS_PER_DAY = 5, DAILY_BONUS = 100;
-const PLAY_COINS = { "very-easy": 6, easy: 8, medium: 12, hard: 18, "very-hard": 25, extreme: 35 };
+const PLAY_COINS = { "very-easy": 6, easy: 8, medium: 12, hard: 18, "very-hard": 25, extreme: 35, giant: 150 };
+const BIG = 20;            // boards wider than this (Giant) get the big-board treatment
 
 hydrateIcons();
 const S = store.load();
@@ -65,7 +65,7 @@ function earn(n) {
 
 // ---------- Navigation (also makes Android's back button work) ----------
 const SCREENS = ["home", "game", "themes", "playground", "difficulty", "shop", "leaders"];
-const MODALS = ["rules", "lesson", "continueModal", "endModal", "buyModal", "intro"];
+const MODALS = ["rules", "lesson", "continueModal", "endModal", "buyModal", "intro", "resumeModal", "codeModal"];
 // Page changes: a transparent layer blocks extra taps for a moment, and a spinner
 // appears if the change takes longer than a blink (e.g. rewinding history on Android).
 let navTimer, navGuard, awaitingPop = false;
@@ -100,6 +100,7 @@ function back() {
   history.back();
 }
 function leaveScreen() {
+  saveProgress();
   stopRush();
   closePlayground();
   endSim.stop();
@@ -175,12 +176,7 @@ const changedCells = (a, b) => {
 const BADGE = { ok: "check", wrong: "close", missed: "plus" };
 const MARK_ICON = { survive: "dot", die: "close", born: "plus" };
 
-function renderBoard(el, size, live, o = {}) {
-  el.style.setProperty("--n", size);
-  let html = "";
-  for (let y = 0; y < size; y++)
-    for (let x = 0; x < size; x++) {
-      const k = key(x, y);
+function cellHTML(k, x, y, live, o, delay) {
       let cls = "cell";
       if (live.has(k)) cls += " live";
       const m = o.marks?.get(k); if (m) cls += " m-" + m;
@@ -195,44 +191,92 @@ function renderBoard(el, size, live, o = {}) {
       if (r) inner += `<span class="badge ${r}">${icon(BADGE[r])}</span>`;
       if (o.locked?.has(k)) inner += `<span class="lock-dot">${icon("lock")}</span>`;
       if (o.counts) inner += `<span class="count${o.countStyle ? " " + o.countStyle : ""}">${neighbours(o.counts, x, y)}</span>`;
-      html += `<div class="${cls}" data-k="${k}" style="--d:${(x + y) * 35}ms">${inner}</div>`;
-    }
+      return `<div class="${cls}" data-k="${k}"${delay ? ` style="--d:${(x + y) * 35}ms"` : ""}>${inner}</div>`;
+}
+function renderBoard(el, size, live, o = {}) {
+  el.style.setProperty("--n", size);
+  el.classList.toggle("big", size > BIG);
+  const delay = size <= BIG;        // the ripple animation would take seconds on a giant board
+  let html = "";
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) html += cellHTML(key(x, y), x, y, live, o, delay);
   el.innerHTML = html;
 }
 
-function renderSolve() {
-  if (G.comparing) { renderBoard($("board"), G.puzzle.size, G.start); return; }
+function solveOptions() {
   const counter = Date.now() < G.countUntil;
-  renderBoard($("board"), G.puzzle.size, G.start, {
+  return {
     marks: G.marks, flags: G.flags, locked: G.locked,
     scan: G.scan ? new Set(G.puzzle.answer.born) : null,
     // The Counter ability shows big numbers; the tutorial always shows small ones in the corner.
     counts: counter || G.mode === "tutorial" ? G.start : null,
     countStyle: counter ? "" : "corner",
-  });
+  };
+}
+function renderSolve() {
+  if (G.comparing) { renderBoard($("board"), G.puzzle.size, G.start); return; }
+  renderBoard($("board"), G.puzzle.size, G.start, solveOptions());
+}
+// Redraws just one cell (after a tap).
+function renderCell(k) {
+  const [x, y] = parse(k), n = G.puzzle.size;
+  const el = $("board").children[y * n + x];
+  if (!el || G.comparing) return renderSolve();
+  el.outerHTML = cellHTML(k, x, y, G.start, solveOptions(), false);
 }
 
 // ---------- Minimap: the starting white blocks, following the board's zoom ----------
+const isBig = () => (G?.puzzle?.size || 0) > BIG;
 function renderMini() {
-  renderBoard($("miniBoard"), G.puzzle.size, G.start);
+  $("minimap").classList.toggle("big", isBig());
+  if (isBig()) {
+    // Giant boards: an overview of the whole board with a frame around what you're looking at.
+    $("miniBoard").style.setProperty("--n", 1);
+    $("miniBoard").classList.remove("big");
+    $("miniBoard").innerHTML = '<canvas class="mini-canvas"></canvas>';
+  } else renderBoard($("miniBoard"), G.puzzle.size, G.start);
   syncMini();
 }
 function syncMini() {
+  if (isBig()) { $("miniBoard").style.transform = ""; drawMiniOverview(); return; }
   const f = $("miniViewport").clientWidth / ($("boardViewport").clientWidth || 1);
   $("miniBoard").style.transform = zoom.scale === 1 ? "" : `translate(${zoom.tx * f}px, ${zoom.ty * f}px) scale(${zoom.scale})`;
+}
+function drawMiniOverview() {
+  const cv = $("miniBoard").querySelector("canvas");
+  if (!cv || !G?.puzzle) return;
+  const px = cv.clientWidth, dpr = window.devicePixelRatio || 1, n = G.puzzle.size;
+  if (!px) return;
+  if (cv.width !== Math.round(px * dpr)) { cv.width = cv.height = Math.round(px * dpr); }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const css = getComputedStyle(document.documentElement), v = (c) => css.getPropertyValue("--" + c).trim();
+  ctx.fillStyle = v("empty"); ctx.fillRect(0, 0, px, px);
+  const c = px / n, dot = Math.max(1.4, c);
+  ctx.fillStyle = v("live");
+  for (const k of G.start) { const [x, y] = parse(k); ctx.fillRect(x * c, y * c, dot, dot); }
+  if (zoom.scale > 1.05) {
+    const w = $("boardViewport").clientWidth || 1, f = px / (w * zoom.scale);
+    ctx.strokeStyle = v("accent"); ctx.lineWidth = 1.5;
+    ctx.strokeRect(-zoom.tx * f + .75, -zoom.ty * f + .75, w * f - 1.5, w * f - 1.5);
+  }
 }
 // Press and hold the minimap to show the starting board on the big board too.
 (() => {
   const mm = $("minimap");
-  let downAt = 0;
+  let downAt = 0, holdTimer = null;
   const on = () => {
     downAt = Date.now();
+    clearTimeout(holdTimer);
     if (!G?.puzzle || !["solve", "target"].includes(G.phase)) return;
-    G.comparing = true;
-    $("boardViewport").classList.add("comparing");
-    renderSolve();
+    holdTimer = setTimeout(() => {
+      G.comparing = true;
+      $("boardViewport").classList.add("comparing");
+      renderSolve();
+    }, 220);
   };
   const off = () => {
+    clearTimeout(holdTimer);
     if (!G?.comparing) return;
     G.comparing = false;
     $("boardViewport").classList.remove("comparing");
@@ -240,7 +284,18 @@ function syncMini() {
   };
   mm.addEventListener("pointerdown", on);
   for (const ev of ["pointerup", "pointerleave", "pointercancel"]) mm.addEventListener(ev, off);
-  mm.addEventListener("click", () => { if (Date.now() - downAt < 300) toast("This is how the board started. Hold it to compare on the big board."); });
+  mm.addEventListener("click", (e) => {
+    if (Date.now() - downAt >= 300) return;
+    if (!isBig()) { toast("This is how the board started. Hold it to compare on the big board."); return; }
+    // Giant board: jump to the spot you tapped.
+    const r = $("miniViewport").getBoundingClientRect();
+    const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+    const w = $("boardViewport").clientWidth;
+    zoom.scale = Math.max(zoom.scale, comfyZoom());
+    zoom.tx = w / 2 - fx * w * zoom.scale;
+    zoom.ty = w / 2 - fy * w * zoom.scale;
+    applyZoom(true);
+  });
   mm.addEventListener("contextmenu", (e) => e.preventDefault());
 })();
 
@@ -420,6 +475,8 @@ function startPuzzle(puzzle) {
   for (const m of ["endModal", "continueModal"]) $(m).hidden = true;
   endSim.stop();
   $("controls").hidden = false;
+  $("doneBar").hidden = true;
+  G.exploring = false;
   $("targetBanner").hidden = true;
   $("board").classList.remove("locked");
   G.comparing = false;
@@ -434,16 +491,32 @@ function startPuzzle(puzzle) {
 }
 
 // ---------- Board zoom: pinch / wheel to zoom, drag to move ----------
-const zoom = { scale: 1, tx: 0, ty: 0, pointers: new Map(), pinch: null, drag: null, suppressClick: false };
-const MAX_ZOOM = 2.5;
+const zoom = { scale: 1, tx: 0, ty: 0, committed: 1, pointers: new Map(), pinch: null, drag: null, suppressClick: false };
+// Small boards zoom up to 2.5×; a 100×100 board up to 12.5× (about 8 cells across).
+const maxZoom = () => Math.max(2.5, (G?.puzzle?.size || 0) / 8);
+// Zoom where a giant board's cells are comfortable to tap (~40 px).
+const comfyZoom = () => Math.min(maxZoom(), 40 * (G?.puzzle?.size || 1) / ($("boardViewport").clientWidth || 1));
 
-function applyZoom() {
+// commit: lay the board out at the new size (sharp) instead of stretching it.
+// Only giant boards need this; small ones just scale.
+function applyZoom(commit = false) {
   const vp = $("boardViewport"), w = vp.clientWidth, h = vp.clientHeight;
-  zoom.scale = Math.min(MAX_ZOOM, Math.max(1, zoom.scale));
+  zoom.scale = Math.min(maxZoom(), Math.max(1, zoom.scale));
   // keep the board covering the viewport: no empty space at the edges
   zoom.tx = Math.min(0, Math.max(w - w * zoom.scale, zoom.tx));
   zoom.ty = Math.min(0, Math.max(h - h * zoom.scale, zoom.ty));
-  $("board").style.transform = zoom.scale === 1 ? "" : `translate(${zoom.tx}px, ${zoom.ty}px) scale(${zoom.scale})`;
+  const b = $("board");
+  if (isBig()) {
+    if (commit || zoom.scale === 1) zoom.committed = zoom.scale;
+    const bw = w * zoom.committed, rel = zoom.scale / zoom.committed;
+    b.style.width = `${bw}px`;
+    b.style.setProperty("--bw", `${bw}px`);
+    b.style.transform = `translate(${zoom.tx}px, ${zoom.ty}px)` + (Math.abs(rel - 1) > 1e-3 ? ` scale(${rel})` : "");
+  } else {
+    zoom.committed = 1;
+    b.style.width = "";
+    b.style.transform = zoom.scale === 1 ? "" : `translate(${zoom.tx}px, ${zoom.ty}px) scale(${zoom.scale})`;
+  }
   $("zoomReset").hidden = zoom.scale < 1.05;
   vp.classList.toggle("zoomed", zoom.scale > 1.05);
   syncMini();
@@ -451,17 +524,18 @@ function applyZoom() {
 function resetZoom() {
   Object.assign(zoom, { scale: 1, tx: 0, ty: 0, pinch: null, drag: null });
   zoom.pointers.clear();
-  applyZoom();
+  applyZoom(true);
 }
 // Zoom to `scale`, keeping the board point under (px, py) in place.
 function zoomAt(scale, px, py, from = zoom) {
   const bx = (px - from.tx) / from.scale, by = (py - from.ty) / from.scale;
-  zoom.scale = Math.min(MAX_ZOOM, Math.max(1, scale));
+  zoom.scale = Math.min(maxZoom(), Math.max(1, scale));
   zoom.tx = px - bx * zoom.scale;
   zoom.ty = py - by * zoom.scale;
   applyZoom();
 }
 
+let wheelTimer;
 (() => {
   const vp = $("boardViewport");
   const pos = (e) => { const r = vp.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
@@ -498,8 +572,11 @@ function zoomAt(scale, px, py, from = zoom) {
   const end = (e) => {
     zoom.pointers.delete(e.pointerId);
     if (zoom.pointers.size < 2) zoom.pinch = null;
-    if (zoom.pointers.size === 0) zoom.drag = null;
-    if (zoom.scale < 1.05 && zoom.tx !== 0) resetZoom();
+    if (zoom.pointers.size === 0) {
+      zoom.drag = null;
+      if (zoom.scale < 1.05 && zoom.tx !== 0) resetZoom();
+      else if (isBig() && zoom.committed !== zoom.scale) applyZoom(true);
+    }
   };
   vp.addEventListener("pointerup", end);
   vp.addEventListener("pointercancel", end);
@@ -508,10 +585,12 @@ function zoomAt(scale, px, py, from = zoom) {
     const p = pos(e);
     zoomAt(zoom.scale * Math.exp(-e.deltaY * 0.004), p.x, p.y);
     hideZoomTip(true);
+    clearTimeout(wheelTimer);
+    if (isBig()) wheelTimer = setTimeout(() => applyZoom(true), 160);
   }, { passive: false });
   $("zoomReset").addEventListener("click", (e) => { e.stopPropagation(); resetZoom(); });
   $("zoomTipOk").addEventListener("click", (e) => { e.stopPropagation(); hideZoomTip(true); });
-  window.addEventListener("resize", () => applyZoom());
+  window.addEventListener("resize", () => applyZoom(true));
 })();
 
 // One-time hint the first time a big board (8×8 and up) appears.
@@ -530,6 +609,8 @@ function hintFor() {
     return "The small number on each cell is how many live neighbours it has.";
   if (G.mode === "endless" && G.endless.steps === 0)
     return "Your answer becomes the next board. The edge is a wall: nothing exists outside it.";
+  if (isBig() && (G.mode === "shared" || (S.diffStats[G.diff]?.solved || 0) < 2))
+    return "8–11 patterns are hidden on this board, plus a few that never change. Tap anywhere to zoom in, pinch out to see it all. The minimap shows everything: tap it to jump there.";
   if (G.mode === "shared") return "A friend sent you this puzzle. Solve it, then watch where it goes!";
   if (G.mode === "daily" || (G.mode === "play" && (S.diffStats[G.diff]?.solved || 0) < 2))
     return 'Live cells survive unless you tap them: once for <i class="sw die"></i> dies, twice for <i class="sw survive"></i> survives (optional). Tap empty cells that will be born <i class="sw born"></i>. Each wrong Check costs a heart.';
@@ -575,6 +656,15 @@ $("board").addEventListener("click", (e) => {
   const c = e.target.closest(".cell");
   if (!c || !G) return;
   const k = c.dataset.k;
+  // Giant board seen from far away: the first tap zooms in on that spot.
+  if (isBig() && (["solve", "target"].includes(G.phase) || G.exploring) && zoom.scale < comfyZoom() * 0.6) {
+    const r = $("boardViewport").getBoundingClientRect();
+    zoomAt(comfyZoom(), e.clientX - r.left, e.clientY - r.top);
+    applyZoom(true);
+    hideZoomTip(true);
+    return;
+  }
+  if (G.phase === "done" && G.exploring) { toast(explain(k, G.start, G.marks.get(k)), 4200); return; }
   if (G.phase === "target") { applyTarget(k); return; }
   if (G.phase !== "solve") return;
   if (G.locked.has(k)) { toast("Revealed by an ability"); return; }
@@ -587,7 +677,7 @@ $("board").addEventListener("click", (e) => {
   next ? G.marks.set(k, next) : G.marks.delete(k);
   G.flags.delete(k);
   buzz(5);
-  renderSolve();
+  renderCell(k);
 });
 
 $("clearBtn").onclick = () => {
@@ -733,6 +823,7 @@ function solved() {
 
 function finish(win) {
   G.phase = "done";
+  if (G.mode === "play" || G.mode === "shared") { S.inProgress = null; store.save(S); }
   revealAnswer();
   const stars = !win ? 0 : G.mode === "tutorial" ? Math.max(1, 3 - G.attempts.length) : G.continues ? 1 : G.hearts;
   const lines = [];
@@ -782,10 +873,8 @@ function finish(win) {
   store.save(S);
   updateBar();
   G.lastStars = stars;
-  const friend = G.mode === "shared" && G.friendStars !== null && G.friendStars !== undefined
-    ? `Your friend got ${G.friendStars}/3 hearts on this one. ` : "";
   const text = G.mode === "daily" && G.used.length ? `${plural(G.used.length, "ability")} used: your shared result will say so`
-    : friend + (win ? "" : "Here's the right answer and where it goes next.");
+    : win ? "" : "Here's the right answer and where it goes next.";
   const game = G;
   setTimeout(() => { if (G === game) openEnd({ stars, title, text, lines, preview: true, buttons }); }, 800);
 }
@@ -807,6 +896,12 @@ function openEnd({ stars, title, text = "", lines = [], preview, buttons }) {
   $("endChallenge").hidden = !["play", "shared"].includes(G.mode);
   $("endMistakes").onclick = () => toggleReview(!G.reviewing);
   toggleReview(false, true);
+  if (isBig()) {
+    // A 100×100 board is too small to review inside the popup: look at it on the real board instead.
+    $("endMistakes").hidden = false;
+    $("endMistakesLabel").textContent = "Look around the board";
+    $("endMistakes").onclick = exploreBoard;
+  }
 
   const box = $("endButtons");
   box.innerHTML = "";
@@ -867,6 +962,22 @@ function showAttempt(i) {
 }
 $("endReplay").onclick = () => endSim.replay();
 
+// Giant boards: close the popup and pan around the answer; tap a cell to see why.
+function exploreBoard() {
+  endSim.stop();
+  G.exploring = true;
+  $("endModal").hidden = true;
+  $("board").classList.remove("locked");
+  $("doneBar").hidden = false;
+}
+$("showResults").onclick = () => {
+  G.exploring = false;
+  $("board").classList.add("locked");
+  $("doneBar").hidden = true;
+  $("endModal").hidden = false;
+  if (G.preview && !G.reviewing) endSim.play(new Set(G.puzzle.frames[1]), G.puzzle.size);
+};
+
 // Replay speed: 0.5× / 1× / 2× / 3×, remembered between games.
 function setSimSpeed(m) {
   S.simSpeed = m;
@@ -881,8 +992,69 @@ $("revNext").onclick = () => showAttempt(Math.min(G.attempts.length - 1, G.revie
 
 // ---------- Play: tutorial, then pick a difficulty ----------
 function startPlay() {
-  if (!S.tutorialDone) playTutorial(0);
-  else go("difficulty");
+  if (!S.tutorialDone) return playTutorial(0);
+  if (S.inProgress && DIFFICULTIES.some((d) => d.id === S.inProgress.diff)) return showResume();
+  go("difficulty");
+}
+
+// ---------- Unfinished puzzles are saved, so backing out by accident loses nothing ----------
+function saveProgress() {
+  if (!G?.puzzle || !G.seed || !["play", "shared"].includes(G.mode)) return;
+  if (!["solve", "target", "out"].includes(G.phase)) return;
+  S.inProgress = {
+    mode: G.mode, diff: G.diff, seed: G.seed,
+    marks: [...G.marks], flags: [...G.flags], locked: [...G.locked], scan: !!G.scan,
+    hearts: G.hearts, continues: G.continues, attempts: G.attempts, used: G.used, shield: !!G.shield,
+  };
+  store.save(S);
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) saveProgress(); });
+window.addEventListener("pagehide", saveProgress);
+
+// next: the difficulty the player just picked (from the difficulty page), if any.
+let resumeNext = null, resumeDeclined = false;
+function showResume(next = null) {
+  resumeNext = next;
+  const sv = S.inProgress, d = difficulty(sv.diff);
+  const marked = sv.marks.length;
+  $("resumeText").innerHTML = `${sv.mode === "shared" ? "Friend's puzzle · " : ""}<b>${d.name}</b> · ${d.size}×${d.size} board<br>`
+    + `${plural(marked, "cell")} marked · ${plural(Math.max(0, sv.hearts), "heart")} left`;
+  $("resumeNew").textContent = resumeNext ? `New ${difficulty(resumeNext).name} puzzle` : "New puzzle";
+  $("resumeModal").hidden = false;
+}
+$("resumeGo").onclick = () => { $("resumeModal").hidden = true; resumePuzzle(); };
+$("resumeNew").onclick = () => {
+  $("resumeModal").hidden = true;
+  if (resumeNext) playDifficulty(resumeNext, true);
+  else { resumeDeclined = true; go("difficulty"); }      // already answered: don't ask again on the next tap
+};
+
+function resumePuzzle() {
+  const sv = S.inProgress;
+  if (!sv) return;
+  withLoader(difficulty(sv.diff), () => {
+    const p = makePuzzle(sv.seed, difficulty(sv.diff));
+    newGame(sv.mode, {
+      diff: sv.diff, seed: sv.seed, hearts: sv.hearts, continues: sv.continues,
+      attempts: sv.attempts || [], used: sv.used || [], shield: !!sv.shield,
+    });
+    go("game");
+    startPuzzle(p);
+    G.marks = new Map(sv.marks);
+    G.flags = new Set(sv.flags);
+    G.locked = new Set(sv.locked);
+    G.scan = !!sv.scan;
+    renderSolve();
+    renderAbilities();
+    updateBar();
+    if (G.hearts <= 0) { G.phase = "out"; renderAbilities(); showContinue(); }
+  });
+}
+// Giant boards take a moment to build: show the loader first.
+function withLoader(d, fn) {
+  if (!d.giant) return fn();
+  navBusy(6000);
+  setTimeout(fn, 40);
 }
 $("playBtn").onclick = startPlay;
 
@@ -905,7 +1077,7 @@ function skipTutorial() {
 $("tutorialBtn").onclick = () => playTutorial(0);
 
 // Little 3×3 badges that fill up as the difficulty rises.
-const TINTS = ["survive", "survive", "born", "born", "die", "die"];
+const TINTS = ["survive", "survive", "born", "born", "die", "die", "accent"];
 const DOTS = [
   [0, 0, 0, 0, 1, 1, 0, 0, 0],
   [0, 1, 0, 0, 1, 1, 0, 0, 0],
@@ -913,6 +1085,7 @@ const DOTS = [
   [1, 1, 0, 0, 1, 1, 1, 0, 0],
   [1, 1, 0, 1, 1, 1, 1, 0, 1],
   [1, 1, 1, 1, 1, 1, 1, 1, 1],
+  [1, 0, 1, 0, 1, 0, 1, 0, 1],
 ].map((row) => row.map(Boolean));
 
 function renderDifficulties() {
@@ -921,7 +1094,7 @@ function renderDifficulties() {
     list.innerHTML = DIFFICULTIES.map((d, i) => `
       <button class="diff" data-id="${d.id}" style="--tint: var(--${TINTS[i]})">
         <span class="diff-badge"><span>${DOTS[i].map((on) => `<i${on ? ' class="on"' : ""}></i>`).join("")}</span></span>
-        <span class="diff-text"><b>${d.name}</b><small>${d.size}×${d.size} board · ${d.live[0]}–${d.live[1]} blocks</small></span>
+        <span class="diff-text"><b>${d.name}</b><small>${d.size}×${d.size} board · ${d.giant ? "8–11 hidden patterns" : `${d.live[0]}–${d.live[1]} blocks`}</small></span>
         <span class="diff-stats"></span>
         <span class="diff-meter">${DIFFICULTIES.map((_, j) => `<i${j <= i ? ' class="on"' : ""}></i>`).join("")}</span>
       </button>`).join("");
@@ -936,16 +1109,27 @@ function renderDifficulties() {
 
 // Recent shapes per difficulty, so puzzles don't repeat.
 const recent = {};
-function playDifficulty(id) {
+function playDifficulty(id, fresh = false) {
+  // Picking a difficulty with an unfinished puzzle waiting: ask first.
+  if (!fresh && !resumeDeclined && current === "difficulty" && S.inProgress && DIFFICULTIES.some((d) => d.id === S.inProgress.diff)) return showResume(id);
+  resumeDeclined = false;
   S.lastDifficulty = id;
+  S.inProgress = null;               // a new puzzle replaces the unfinished one
   store.save(S);
-  const list = (recent[id] ||= []);
-  const p = makePuzzle(`${id}-${Date.now()}-${Math.random()}`, difficulty(id), new Set(list));
-  list.push(puzzleShape(p));
-  if (list.length > 12) list.shift();
-  newGame("play", { diff: id });
-  go("game");
-  startPuzzle(p);
+  withLoader(difficulty(id), () => {
+    const list = (recent[id] ||= []);
+    let seed, p;
+    for (let t = 0; t < 12; t++) {
+      seed = newSeed();
+      p = makePuzzle(seed, difficulty(id));
+      if (!list.includes(puzzleShape(p))) break;
+    }
+    list.push(puzzleShape(p));
+    if (list.length > 12) list.shift();
+    newGame("play", { diff: id, seed });
+    go("game");
+    startPuzzle(p);
+  });
 }
 
 // ---------- Endless: your answer becomes the next puzzle ----------
@@ -1074,7 +1258,6 @@ function dailyShareText() {
     ...rows,
     ...(used.length ? [`Help used: ${used.join(", ")}`] : []),
     ...(streak > 1 ? [`Streak: ${streak} days`] : []),
-    SITE.replace(/^https?:\/\//, "").replace(/\/$/, ""),
   ].join("\n");
 }
 
@@ -1354,7 +1537,6 @@ function closeIntro(start) {
   clearInterval(introTimer);
   $("intro").hidden = true;
   if (!S.seenIntro) { S.seenIntro = true; store.save(S); }
-  if (pendingShared) { const sp = pendingShared; pendingShared = null; playShared(sp); return; }
   if (start && !S.tutorialDone) playTutorial(0);
 }
 $("introNext").onclick = () => (introIndex < INTRO.length - 1 ? showIntro(introIndex + 1) : closeIntro(true));
@@ -1420,60 +1602,57 @@ function playIntroDemo(kind) {
 }
 
 // ---------- Start ----------
-// ---------- Shared puzzles: a friend's link opens that exact board ----------
-let pendingShared = null;
-
-function sharePuzzleLink() {
-  return `${SITE}#puzzle=${encodePuzzle(G.puzzle, G.diff, G.phase === "done" ? G.lastStars ?? null : null)}`;
-}
+// ---------- Friend's puzzles: shared as a short code ----------
+// The code (e.g. HARD-K3QP-9MZ2X) rebuilds the exact board. No links: nothing
+// points at a website, and the code works the same in the app and on the web.
 async function sharePuzzle() {
   const d = difficulty(G.diff), stars = G.lastStars;
-  const brag = stars ? ` I got ${stars}/3 hearts.` : "";
-  const text = `Can you solve this ${d.name} Color Life puzzle (${G.puzzle.size}×${G.puzzle.size})?${brag} Then watch where it goes.`;
-  const url = sharePuzzleLink();
+  const code = puzzleCode(G.diff, G.seed);
+  const brag = G.phase === "done" && stars ? ` I got ${stars}/3 hearts.` : "";
+  const text = `Can you solve this ${d.name} Color Life puzzle?${brag}\nPuzzle code: ${code}\nIn Color Life, go to Play → Enter a friend's puzzle code.`;
   const native = window.Capacitor?.Plugins?.Share;
   try {
-    if (native) { await native.share({ title: "Color Life puzzle", text, url, dialogTitle: "Challenge a friend" }); return; }
-    if (navigator.share) { await navigator.share({ title: "Color Life puzzle", text, url }); return; }
+    if (native) { await native.share({ title: "Color Life puzzle", text, dialogTitle: "Challenge a friend" }); return; }
+    if (navigator.share) { await navigator.share({ title: "Color Life puzzle", text }); return; }
   } catch (e) {
     if (/cancel|abort/i.test(String(e?.message || e?.name))) return;
   }
-  copyText(`${text}\n${url}`, "Puzzle link copied: send it to a friend");
+  copyText(text, `Code ${code} copied: send it to a friend`);
 }
 $("endChallenge").onclick = sharePuzzle;
 
-function playShared({ puzzle, diffId, stars }) {
+function playShared({ diffId, seed }) {
   leaveScreen();
-  newGame("shared", { diff: diffId, friendStars: stars });
-  go("game");
-  startPuzzle(puzzle);
+  withLoader(difficulty(diffId), () => {
+    S.inProgress = null;
+    store.save(S);
+    newGame("shared", { diff: diffId, seed });
+    go("game");
+    startPuzzle(makePuzzle(seed, difficulty(diffId)));
+  });
 }
 
-// Opening the app from a link like …/#puzzle=v1.3.8.AAAY…
-function openSharedFromText(text, quiet = false) {
-  const code = findPuzzleCode(text);
-  const shared = code && decodePuzzle(code);
-  if (!shared) { if (!quiet) toast("That doesn't look like a Color Life puzzle link"); return false; }
-  if (!S.seenIntro) { pendingShared = shared; showIntro(0); }
-  else playShared(shared);
-  return true;
-}
-function checkHashForPuzzle() {
-  if (!/puzzle=/.test(location.hash)) return false;
-  const ok = openSharedFromText(location.hash);
-  history.replaceState(history.state, "", location.pathname + location.search);   // don't reopen on back/reload
-  return ok;
-}
-window.addEventListener("hashchange", checkHashForPuzzle);
-$("openLinkBtn").onclick = () => {
-  const text = window.prompt("Paste the puzzle link your friend sent you:");
-  if (text) openSharedFromText(text);
+$("openCodeBtn").onclick = () => {
+  $("codeInput").value = "";
+  $("codeError").textContent = "";
+  $("codeModal").hidden = false;
+  setTimeout(() => $("codeInput").focus(), 60);
 };
+function submitCode() {
+  const r = readPuzzleCode($("codeInput").value);
+  if (r.error) { $("codeError").textContent = r.error; buzz(30); return; }
+  $("codeModal").hidden = true;
+  playShared(r);
+}
+$("codeGo").onclick = submitCode;
+$("codeInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitCode(); });
+$("codeInput").addEventListener("input", () => { $("codeError").textContent = ""; });
+$("codeClose").onclick = () => { $("codeModal").hidden = true; };
 
 // ---------- Leaderboard ----------
 // Stars per difficulty, plus an Overall score where harder stars are worth more,
 // so farming Very easy doesn't win. Other players are placeholders for the playtest.
-const WEIGHTS = { "very-easy": 1, easy: 2, medium: 3, hard: 5, "very-hard": 8, extreme: 12 };
+const WEIGHTS = { "very-easy": 1, easy: 2, medium: 3, hard: 5, "very-hard": 8, extreme: 12, giant: 30 };
 let leaderTab = "overall";
 const FAKE_NAMES = ["Mira", "glider_fan", "Toma", "pixelpond", "Nino", "Ava R.", "blinker", "Luka", "sunny_side", "Kai", "Elene", "R. Okafor",
   "midnightowl", "Leo", "June", "toad42", "Ida", "beehive", "Theo", "Zuri", "Pavel", "cellmate", "Noor", "Ilia", "oscillator",
@@ -1525,7 +1704,7 @@ if (NATIVE) {
   $("shop").querySelector(".bar-title span").textContent = "Coins for abilities, continues and themes";
 }
 show("home");
-if (!checkHashForPuzzle() && !S.seenIntro) showIntro(0);
+if (!S.seenIntro) showIntro(0);
 
 // Offline support for the installable web app (not needed inside the Android app).
 if ("serviceWorker" in navigator && !window.Capacitor && location.protocol === "https:") {

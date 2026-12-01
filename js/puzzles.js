@@ -1,19 +1,27 @@
 // Puzzle generation. Every puzzle comes from a seed, so it can be rebuilt
 // exactly (the daily puzzle uses the date as its seed).
-import { makeRng } from "./rng.js";
+import { makeRng, hashString } from "./rng.js";
 import { key, parse, fromList, step, inBoard, sameCells, outcome, neighbours, shapeKey } from "./life.js";
 
 // ---------- Difficulties ----------
-// size: board width · area: the centred square where white blocks are placed
-// live: how many white blocks (density) · changes: cells that die or are born
+// size: board width · area: the centred square where live cells are placed
+// live: how many live cells · changes: cells that die or are born
 // slack: mistakes allowed per star (2★ ≤ slack, 1★ ≤ 2×slack)
+// The rest steers the generator (see "Board generation"):
+//   hide  – reward births whose three parents don't touch each other (hard to spot)
+//   trap  – reward empty cells with 2 or 4 neighbours (look like births, aren't)
+//   crowd – overcrowded deaths allowed before they're penalised
+//   dieRatio – deaths allowed per birth before they're penalised (below 1 = more births than deaths)
 export const DIFFICULTIES = [
-  { id: "very-easy", name: "Very easy", size: 5, area: 3, live: [3, 4], changes: [1, 3], slack: 1 },
-  { id: "easy", name: "Easy", size: 6, area: 4, live: [4, 6], changes: [2, 5], slack: 1 },
-  { id: "medium", name: "Medium", size: 7, area: 5, live: [6, 9], changes: [4, 8], slack: 1 },
-  { id: "hard", name: "Hard", size: 8, area: 6, live: [9, 13], changes: [7, 12], slack: 2 },
-  { id: "very-hard", name: "Very hard", size: 9, area: 7, live: [13, 18], changes: [10, 16], slack: 3 },
-  { id: "extreme", name: "Extreme", size: 10, area: 8, live: [18, 26], changes: [14, 24], slack: 3 },
+  { id: "very-easy", name: "Very easy", size: 5, area: 3, live: [3, 4], changes: [1, 3], slack: 1, hide: 0, trap: 0, crowd: 0, dieRatio: 1.5, iters: 150 },
+  { id: "easy", name: "Easy", size: 6, area: 4, live: [4, 6], changes: [2, 5], slack: 1, hide: 0, trap: 0.2, crowd: 0, dieRatio: 1.2, iters: 200 },
+  { id: "medium", name: "Medium", size: 7, area: 5, live: [5, 8], changes: [4, 8], slack: 1, hide: 0.5, trap: 0.4, crowd: 1, dieRatio: 1, iters: 300 },
+  { id: "hard", name: "Hard", size: 8, area: 6, live: [7, 11], changes: [7, 12], slack: 2, hide: 1, trap: 0.6, crowd: 1, dieRatio: 0.8, iters: 400 },
+  { id: "very-hard", name: "Very hard", size: 9, area: 7, live: [9, 14], changes: [10, 16], slack: 3, hide: 1.5, trap: 0.8, crowd: 2, dieRatio: 0.7, iters: 500 },
+  { id: "extreme", name: "Extreme", size: 10, area: 8, live: [12, 18], changes: [14, 22], slack: 3, hide: 2, trap: 1, crowd: 2, dieRatio: 0.6, iters: 600 },
+  // Giant: a 100×100 board with 8–11 separate hard patterns and a few still lifes
+  // (decoys that don't change) scattered across it. Find them all, then solve each.
+  { id: "giant", name: "Giant", size: 100, giant: true, live: [80, 220], changes: [90, 260], slack: 6 },
 ];
 export const difficulty = (id) => DIFFICULTIES.find((d) => d.id === id) || DIFFICULTIES[0];
 
@@ -27,59 +35,166 @@ export const TUTORIAL = [
 ];
 
 // ---------- Board generation ----------
-const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+// A seeded search: start from a loose random scatter, then keep moving one cell
+// at a time, keeping changes that make the board more interesting:
+//  · more births than deaths (adding is harder to see than killing),
+//  · births whose three parents don't touch each other ("hidden" births),
+//  · empty cells with 2 or 4 neighbours (near misses that look like births),
+//  · few overcrowded deaths (the old boards were dense blobs you mostly had to kill).
+// Harder difficulties weigh the hard-to-see parts more.
 
-// Grows 1–3 connected clumps inside the centred area, so boards look like
-// shapes, not scattered dots. The area leaves a 1-cell border, so births
-// always stay on the board.
-function randomPattern(rng, cfg) {
-  const lo = Math.floor((cfg.size - cfg.area) / 2), hi = lo + cfg.area;   // cells live in [lo, hi)
-  const [minLive, maxLive] = cfg.live;
-  const want = minLive + rng.int(maxLive - minLive + 1);
-  const blobs = 1 + rng.int(cfg.area >= 6 ? 3 : 2);
-  const cells = new Set();
-  for (let b = 0; b < blobs; b++) {
-    const blob = [[lo + rng.int(hi - lo), lo + rng.int(hi - lo)]];
-    cells.add(key(...blob[0]));
-    const target = Math.ceil((want - cells.size) / (blobs - b)) + cells.size;
-    for (let t = 0; t < 80 && cells.size < target; t++) {
-      const [x, y] = blob[rng.int(blob.length)];
-      const [dx, dy] = DIRS[rng.int(rng.chance(0.65) ? 4 : 8)];   // mostly orthogonal growth
-      const nx = x + dx, ny = y + dy;
-      if (nx < lo || ny < lo || nx >= hi || ny >= hi || cells.has(key(nx, ny))) continue;
-      cells.add(key(nx, ny));
-      blob.push([nx, ny]);
+// Everything the scorer needs to know about a starting board.
+export function analyse(start) {
+  const next = step(start);
+  const o = outcome(start, next);
+  let crowded = 0, isolated = 0, traps = 0, hidden = 0;
+  for (const k of o.die) {
+    const [x, y] = parse(k), n = neighbours(start, x, y);
+    if (n >= 4) crowded++;
+    if (n === 0) isolated++;
+  }
+  const seen = new Set();
+  for (const k of start) {
+    const [x, y] = parse(k);
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const kk = key(x + dx, y + dy);
+      if (start.has(kk) || seen.has(kk)) continue;
+      seen.add(kk);
+      const n = neighbours(start, x + dx, y + dy);
+      if (n === 2 || n === 4) traps++;
     }
   }
-  return cells;
+  const touch = (a, b) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) === 1;
+  for (const k of o.born) {
+    const [x, y] = parse(k), ps = [];
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++)
+      if ((dx || dy) && start.has(key(x + dx, y + dy))) ps.push([x + dx, y + dy]);
+    const links = [touch(ps[0], ps[1]), touch(ps[0], ps[2]), touch(ps[1], ps[2])].filter(Boolean).length;
+    if (links < 2) hidden++;
+  }
+  return { next, o, born: o.born.size, die: o.die.size, survive: o.survive.size, crowded, isolated, traps, hidden };
+}
+
+function score(a, cfg) {
+  const changes = a.born + a.die;
+  let s = a.born * 3 + a.hidden * cfg.hide + a.traps * cfg.trap;
+  s -= Math.max(0, a.crowded - cfg.crowd) * 3;
+  s -= Math.max(0, a.die - a.born * cfg.dieRatio) * 4;
+  s -= a.isolated * 6;
+  if (!a.survive) s -= 8;
+  if (changes >= 3 && !a.die) s -= 6;
+  if (changes < cfg.changes[0]) s -= (cfg.changes[0] - changes) * 6;
+  if (changes > cfg.changes[1]) s -= (changes - cfg.changes[1]) * 6;
+  return s;
+}
+
+// The area leaves a 1-cell border, so births always stay on the board.
+function search(rng, cfg) {
+  const lo = Math.floor((cfg.size - cfg.area) / 2), hi = lo + cfg.area;
+  const inArea = (x, y) => x >= lo && y >= lo && x < hi && y < hi;
+  const want = cfg.live[0] + rng.int(cfg.live[1] - cfg.live[0] + 1);
+  const cells = new Set();
+  while (cells.size < want) {
+    if (!cells.size || rng.chance(0.25)) cells.add(key(lo + rng.int(cfg.area), lo + rng.int(cfg.area)));
+    else {
+      const [x, y] = parse([...cells][rng.int(cells.size)]);
+      const nx = x + rng.int(5) - 2, ny = y + rng.int(5) - 2;
+      if (inArea(nx, ny)) cells.add(key(nx, ny));
+    }
+  }
+  let cur = { cells, a: analyse(cells) };
+  cur.s = score(cur.a, cfg);
+  let best = cur;
+  for (let it = 0; it < cfg.iters; it++) {
+    const c = new Set(cur.cells), list = [...c];
+    const victim = list[rng.int(list.length)];
+    c.delete(victim);
+    for (let t = 0; t < 20; t++) {
+      let x, y;
+      if (rng.chance(0.15)) { x = lo + rng.int(cfg.area); y = lo + rng.int(cfg.area); }
+      else { const [bx, by] = parse(list[rng.int(list.length)]); x = bx + rng.int(5) - 2; y = by + rng.int(5) - 2; }
+      const k = key(x, y);
+      if (inArea(x, y) && !c.has(k) && k !== victim) { c.add(k); break; }
+    }
+    if (c.size !== cur.cells.size) continue;
+    const a = analyse(c), sc = score(a, cfg);
+    const temp = 2 * (1 - it / cfg.iters);       // accept a few worse moves early on, to explore
+    if (sc >= cur.s || rng.next() < Math.exp((sc - cur.s) / Math.max(0.01, temp))) {
+      cur = { cells: c, a, s: sc };
+      if (sc > best.s) best = cur;
+    }
+  }
+  return best;
 }
 
 const lonelyCells = (cells) => [...cells].filter((k) => { const [x, y] = parse(k); return neighbours(cells, x, y) === 0; }).length;
 
-// Rejects boring or off-spec boards: wrong number of blocks, nothing changes,
-// mostly lonely cells, or (with 3+ changes) not all three outcomes to think about.
-function acceptable(start, next, cfg) {
-  if (start.size < cfg.live[0] || start.size > cfg.live[1]) return null;
-  if (!next.size || !inBoard(next, cfg.size) || sameCells(start, next)) return null;
-  if (lonelyCells(start) > 1) return null;
-  const o = outcome(start, next);
-  const changes = o.die.size + o.born.size;
-  if (changes < cfg.changes[0] || changes > cfg.changes[1]) return null;
-  if (changes >= 3 && (!o.survive.size || !o.die.size || !o.born.size)) return null;
-  return o;
+// Hard rules every puzzle must meet.
+function acceptable(start, a, cfg) {
+  if (start.size < cfg.live[0] || start.size > cfg.live[1]) return false;
+  if (!a.next.size || !inBoard(a.next, cfg.size) || sameCells(start, a.next)) return false;
+  if (a.isolated > 1) return false;
+  const changes = a.born + a.die;
+  if (changes < cfg.changes[0] || changes > cfg.changes[1]) return false;
+  if (changes >= 3 && (!a.survive || !a.die || !a.born)) return false;
+  return true;
 }
 
-// `avoid`: shape keys of recent puzzles, so the same shape doesn't come back
-// (even rotated or moved).
-export function makePuzzle(seed, cfg, avoid = new Set()) {
-  const rng = makeRng(seed);
-  for (let tries = 0; tries < 6000; tries++) {
-    const start = randomPattern(rng, cfg);
-    if (avoid.has(shapeKey(start))) continue;
-    const next = step(start);
-    if (acceptable(start, next, cfg)) return build(start, next, cfg.size, cfg.slack);
+// Same seed + same difficulty = same puzzle, always (that's what makes puzzle codes work).
+export function makePuzzle(seed, cfg) {
+  if (cfg.giant) return makeGiant(seed, cfg);
+  const rng = makeRng(`${cfg.id}:${seed}`);
+  for (let tries = 0; tries < 40; tries++) {
+    const r = search(rng, cfg);
+    if (acceptable(r.cells, r.a, cfg)) return build(r.cells, r.a.next, cfg.size, cfg.slack);
   }
   return fromTutorial(TUTORIAL[4]);   // never expected; keeps the game playable
+}
+
+// ---------- Giant: many separate patterns on a 100×100 board ----------
+// Patterns are at least GIANT_GAP cells apart, so they never affect each other.
+const GIANT_GAP = 5;
+const GIANT_PARTS = ["hard", "very-hard", "very-hard", "extreme", "extreme"];
+// Still lifes: they look like they should change, but don't.
+const STILL = [
+  [[0, 0], [1, 0], [0, 1], [1, 1]],                                   // block
+  [[1, 0], [2, 0], [0, 1], [3, 1], [1, 2], [2, 2]],                   // beehive
+  [[1, 0], [2, 0], [0, 1], [3, 1], [1, 2], [3, 2], [2, 3]],           // loaf
+  [[0, 0], [1, 0], [0, 1], [2, 1], [1, 2]],                           // boat
+  [[1, 0], [0, 1], [2, 1], [1, 2]],                                   // tub
+];
+
+function makeGiant(seed, cfg) {
+  const rng = makeRng(`giant:${seed}`);
+  const n = cfg.size, start = new Set(), boxes = [];
+  const place = (cells) => {
+    let w = 0, h = 0;
+    for (const [x, y] of cells) { w = Math.max(w, x + 1); h = Math.max(h, y + 1); }
+    for (let t = 0; t < 400; t++) {
+      const ox = 2 + rng.int(n - w - 4), oy = 2 + rng.int(n - h - 4);
+      const box = [ox, oy, ox + w, oy + h];
+      if (boxes.some((b) => box[0] < b[2] + GIANT_GAP && b[0] < box[2] + GIANT_GAP && box[1] < b[3] + GIANT_GAP && b[1] < box[3] + GIANT_GAP)) continue;
+      boxes.push(box);
+      for (const [x, y] of cells) start.add(key(ox + x, oy + y));
+      return true;
+    }
+    return false;
+  };
+  const parts = 8 + rng.int(4);
+  for (let i = 0; i < parts; i++) {
+    const part = difficulty(GIANT_PARTS[rng.int(GIANT_PARTS.length)]);
+    const r = makePuzzle(`${seed}-${i}`, { ...part, iters: Math.round(part.iters * 0.6) });
+    const cells = r.frames[0].map(parse);
+    const mx = Math.min(...cells.map((c) => c[0])), my = Math.min(...cells.map((c) => c[1]));
+    place(cells.map(([x, y]) => [x - mx, y - my]));
+  }
+  const decoys = 2 + rng.int(3);
+  for (let i = 0; i < decoys; i++) {
+    let shape = STILL[rng.int(STILL.length)];
+    if (rng.chance(0.5)) shape = shape.map(([x, y]) => [y, x]);
+    place(shape);
+  }
+  return build(start, step(start), n, cfg.slack);
 }
 
 function build(start, next, size, slack = 1) {
@@ -184,43 +299,39 @@ export function starsFor(mistakes, slack = 1) {
   return 0;
 }
 
-// ---------- Shared puzzles ----------
-// A shared puzzle travels inside its link: "v1.<difficulty #>.<board size>.<live cells as bits, base64url>[.<sender's stars>]".
-// No server needed, and it doesn't depend on the generator staying the same.
-const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const unb64url = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+// ---------- Puzzle codes ----------
+// A friend's puzzle is shared as a short code like HARD-K3QP-9MZ2X:
+// the difficulty, an 8-character seed, and 1 check character (catches typos).
+// The game rebuilds the exact board from the seed, so no links or servers are needed.
+// If the generator ever changes, bump GENERATOR_VERSION: old codes then fail the
+// check and the player is told the code is from another version.
+export const GENERATOR_VERSION = 2;
+const B32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";            // Crockford base32: no I, L, O, U
+const WORDS = { "very-easy": "VEASY", easy: "EASY", medium: "MEDIUM", hard: "HARD", "very-hard": "VHARD", extreme: "EXTREME", giant: "GIANT" };
+const WORD_TO_ID = Object.fromEntries(Object.entries(WORDS).map(([id, w]) => [w, id]));
 
-export function encodePuzzle(puzzle, diffId, stars = null) {
-  const n = puzzle.size, bytes = new Uint8Array(Math.ceil((n * n) / 8));
-  for (const k of puzzle.frames[0]) {
-    const [x, y] = parse(k), i = y * n + x;
-    bytes[i >> 3] |= 1 << (i & 7);
-  }
-  const di = DIFFICULTIES.findIndex((d) => d.id === diffId);
-  return ["v1", di, n, b64url(bytes), ...(stars === null ? [] : [stars])].join(".");
+export function newSeed(random = Math.random) {
+  let s = "";
+  for (let i = 0; i < 8; i++) s += B32[Math.floor(random() * 32)];
+  return s;
+}
+const checkChar = (word, seed) => B32[hashString(`v${GENERATOR_VERSION}|${word}|${seed}`) % 32];
+
+export function puzzleCode(diffId, seed) {
+  const w = WORDS[diffId];
+  return `${w}-${seed.slice(0, 4)}-${seed.slice(4)}${checkChar(w, seed)}`;
 }
 
-// Returns { puzzle, diffId, stars } or null for anything that isn't a valid, fair puzzle.
-export function decodePuzzle(code) {
-  try {
-    const [v, di, n, data, stars] = String(code).trim().split(".");
-    const d = DIFFICULTIES[+di], size = +n;
-    if (v !== "v1" || !d || !Number.isInteger(size) || size < 3 || size > 12 || !data) return null;
-    const bytes = unb64url(data);
-    if (bytes.length !== Math.ceil((size * size) / 8)) return null;
-    const start = new Set();
-    for (let i = 0; i < size * size; i++) if (bytes[i >> 3] & (1 << (i & 7))) start.add(key(i % size, Math.floor(i / size)));
-    const next = step(start);
-    if (!start.size || !inBoard(next, size)) return null;     // births must stay on the board
-    const s = stars === undefined || stars === "" ? null : Math.max(0, Math.min(3, Math.round(+stars)));
-    return { puzzle: build(start, next, size, d.slack), diffId: d.id, stars: Number.isNaN(s) ? null : s };
-  } catch (_) {
-    return null;
-  }
-}
-
-// Finds a puzzle code in a pasted link, a "#puzzle=…" hash, or a bare code.
-export function findPuzzleCode(text) {
-  const m = String(text || "").match(/(?:puzzle=)?(v1\.\d+\.\d+\.[A-Za-z0-9_-]+(?:\.\d)?)/);
-  return m ? m[1] : null;
+// Finds a puzzle code in whatever was pasted. Returns { diffId, seed } or { error }.
+export function readPuzzleCode(text) {
+  const t = String(text || "").trim();
+  if (!t) return { error: "Type or paste a puzzle code." };
+  if (/https?:|:\/\/|www\./i.test(t)) return { error: "Links don't work here. Paste just the code, like HARD-K3QP-9MZ2X." };
+  const m = t.toUpperCase().match(/\b(VEASY|EASY|MEDIUM|HARD|VHARD|EXTREME|GIANT)[\s-]*([0-9A-Z]{4})[\s-]*([0-9A-Z]{4})([0-9A-Z])\b/);
+  if (!m) return { error: "That isn't a puzzle code. Codes look like HARD-K3QP-9MZ2X." };
+  const fix = (s) => s.replace(/O/g, "0").replace(/[IL]/g, "1");
+  const word = m[1], seed = fix(m[2] + m[3]), check = fix(m[4]);
+  if ([...seed].some((c) => !B32.includes(c)) || checkChar(word, seed) !== check)
+    return { error: "That code has a typo, or it's from a different version of the game." };
+  return { diffId: WORD_TO_ID[word], seed };
 }

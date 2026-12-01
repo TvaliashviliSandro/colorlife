@@ -978,3 +978,23 @@ button.small { padding: 7px 12px; font-size: 13px; }
   #game .board-viewport .board { width: 100%; }
   .count { font-size: calc(var(--land-board) / var(--n) * .38); }
 }
+
+/* ---------- Giant boards (100×100) ---------- */
+/* The board is laid out at its zoomed size (--bw) once a pinch ends, so cells stay sharp. */
+.board.big { --gap: calc(var(--bw, 320px) / var(--n) * .08); border-radius: 0; touch-action: none; }
+.board.big .cell { border-radius: 18%; transition: none; }
+.board.big .count { font-size: calc(var(--bw, 320px) / var(--n) * .38); }
+.board.big .badge { min-width: 0; min-height: 0; border-width: 1px; right: -2px; top: -2px; }
+.minimap.big .mini-viewport { width: 84px; height: 84px; }
+.mini-canvas { display: block; width: 100%; height: 100%; }
+.minimap.big .mini-board { padding: 0; }
+
+/* ---------- Friend's puzzle code ---------- */
+.code-input {
+  width: 100%; padding: 14px 12px; border-radius: 14px; border: 2px solid var(--raised);
+  background: var(--bg); color: var(--text); font: 600 18px/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  text-align: center; letter-spacing: 1px; text-transform: uppercase;
+}
+.code-input:focus { outline: none; border-color: var(--accent); }
+.code-error { min-height: 1.2em; color: var(--die); font-size: 13px; }
+.code-error:empty { min-height: 0; margin: 0 !important; }

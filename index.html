@@ -113,6 +113,11 @@
 
     <div class="abilities" id="abilities"></div>
 
+    <div class="controls" id="doneBar" hidden>
+      <p class="legend">Tap any cell to see why it did what it did</p>
+      <button class="primary wide" id="showResults"><i data-icon="star"></i>Show results</button>
+    </div>
+
     <div class="controls" id="controls">
       <div class="pair">
         <button class="soft" id="clearBtn"><i data-icon="eraser"></i>Clear</button>
@@ -129,7 +134,7 @@
       <button class="pill coins" data-shop id="diffCoins"></button>
     </header>
     <div id="diffList" class="diff-list"></div>
-    <button id="openLinkBtn" class="soft wide open-link"><i data-icon="link"></i>Open a puzzle link from a friend</button>
+    <button id="openCodeBtn" class="soft wide open-link"><i data-icon="hash"></i>Enter a friend's puzzle code</button>
     <button id="tutorialBtn" class="link center"><i data-icon="book"></i>Replay the tutorial</button>
   </section>
 
@@ -260,6 +265,30 @@
     </div>
   </div>
 
+  <!-- ============ Unfinished puzzle: continue or start a new one ============ -->
+  <div id="resumeModal" class="modal" hidden>
+    <div class="modal-card center-card">
+      <div class="empty-icon"><i data-icon="play"></i></div>
+      <h2>Continue your puzzle?</h2>
+      <p class="muted" id="resumeText"></p>
+      <button class="primary wide big-btn" id="resumeGo"><i data-icon="play"></i>Continue</button>
+      <button class="soft wide" id="resumeNew">New puzzle</button>
+    </div>
+  </div>
+
+  <!-- ============ A friend's puzzle code ============ -->
+  <div id="codeModal" class="modal" hidden>
+    <div class="modal-card center-card">
+      <button class="icon-btn modal-close" id="codeClose" aria-label="Close"><i data-icon="close"></i></button>
+      <div class="empty-icon"><i data-icon="hash"></i></div>
+      <h2>Friend's puzzle code</h2>
+      <p class="muted">Codes look like <b>HARD-K3QP-9MZ2X</b>. You get the exact same board your friend played.</p>
+      <input id="codeInput" class="code-input" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="HARD-XXXX-XXXXX" maxlength="80" />
+      <p class="code-error" id="codeError"></p>
+      <button class="primary wide big-btn" id="codeGo"><i data-icon="play"></i>Play this puzzle</button>
+    </div>
+  </div>
+
   <!-- ============ Out of hearts: continue ============ -->
   <div id="continueModal" class="modal" hidden>
     <div class="modal-card center-card">
@@ -324,7 +353,7 @@
 
       <div class="end-coins" id="endCoins"></div>
       <button class="soft wide" id="endMistakes"><i data-icon="flag"></i><span id="endMistakesLabel">Check mistakes</span></button>
-      <button class="soft wide challenge" id="endChallenge" hidden><i data-icon="share"></i>Challenge a friend with this puzzle</button>
+      <button class="soft wide challenge" id="endChallenge" hidden><i data-icon="share"></i>Challenge a friend: share the puzzle code</button>
       <div class="pair" id="endButtons"></div>
     </div>
   </div>

@@ -26,6 +26,7 @@ const defaults = () => ({
   seenPlayground: false,
   seenZoomTip: false,
   seenIntro: false,
+  inProgress: null,          // an unfinished Play puzzle: { diff, seed, marks, hearts, … }
 });
 
 export function load() {
