@@ -1,5 +1,5 @@
 // Builds Custom boards off the main thread, so the screen doesn't freeze
-// (a 1000×1000 board takes a few seconds on a phone).
+// (a 200×200 board takes a few seconds on a phone).
 import { makePuzzle, puzzleConfig } from "./puzzles.js";
 
 self.onmessage = (e) => {

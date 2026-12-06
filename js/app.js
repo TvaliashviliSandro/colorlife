@@ -2,7 +2,7 @@
 // PLAYTEST BUILD: ads and purchases are mocked (fake ad screen, fake Google Play sheet),
 // and every player gets a big pile of coins to try abilities and continues.
 import {
-  DIFFICULTIES, difficulty, TUTORIAL, fromTutorial, makePuzzle, puzzleShape, dailyPuzzle, rushConfig, grade,
+  DIFFICULTIES, difficulty, TUTORIAL, fromTutorial, makePuzzle, puzzleShape, dailyPuzzle, dailyDifficulty, rushConfig, grade,
   endlessStart, endlessRound, ENDLESS_SIZE, puzzleCode, readPuzzleCode, newSeed, puzzleConfig, clampDim, CUSTOM_MIN, CUSTOM_MAX,
 } from "./puzzles.js";
 import { createBoardCanvas } from "./boardcanvas.js";
@@ -160,7 +160,7 @@ function refreshHome() {
     ? `Choose a difficulty · last: ${difficulty(S.lastDifficulty).name}`
     : "Starts with a quick 5-step tutorial";
   const d = store.today(), n = store.dailyNumber(d), done = S.daily.results[d];
-  $("dailySub").textContent = done ? `#${n} done · ${done.stars}/3 stars · new one tomorrow` : `#${n} · today's puzzle is ready`;
+  $("dailySub").textContent = done ? `#${n} done · ${done.stars}/3 stars · new one tomorrow` : `#${n} · ${dailyDifficulty(d).name} · today's puzzle is ready`;
   $("dailyBtn").classList.toggle("done", !!done);
   $("endlessSub").textContent = S.endlessBest ? `One pattern, step after step · best ${plural(S.endlessBest, "step")}` : "One pattern, step after step";
   $("rushSub").textContent = `60 seconds · best ${S.rushBest}`;
@@ -201,10 +201,12 @@ function cellHTML(k, x, y, live, o, delay) {
       if (o.locked?.has(k)) cls += " locked";
       if (o.scan?.has(k)) cls += " scan";
       const r = o.results?.get(k) || (o.flags?.has(k) ? "wrong" : null);
-      if (r === "missed") cls += " missed";
+      // A missed change is a death (live cell left unmarked) or a birth: show which.
+      const missedDie = r === "missed" && (o.outcome ? o.outcome.get(k) === "die" : live.has(k));
+      if (r === "missed") cls += missedDie ? " missed missed-die" : " missed";
       if (r === "wrong") cls += " is-wrong";
       let inner = m ? `<span class="glyph">${icon(MARK_ICON[m])}</span>` : "";
-      if (r) inner += `<span class="badge ${r}">${icon(BADGE[r])}</span>`;
+      if (r) inner += `<span class="badge ${r}${missedDie ? " die" : ""}">${icon(missedDie ? "close" : BADGE[r])}</span>`;
       if (o.locked?.has(k)) inner += `<span class="lock-dot">${icon("lock")}</span>`;
       if (o.counts) inner += `<span class="count${o.countStyle ? " " + o.countStyle : ""}">${neighbours(o.counts, x, y)}</span>`;
       return `<div class="${cls}" data-k="${k}"${delay ? ` style="--d:${(x + y) * 35}ms"` : ""}>${inner}</div>`;
@@ -228,7 +230,7 @@ function solveOptions() {
   const counter = Date.now() < G.countUntil;
   return {
     marks: G.marks, flags: G.flags, locked: G.locked,
-    scan: G.scan ? new Set(G.puzzle.answer.born) : null,
+    scan: G.scan,
     // The Counter ability shows big numbers; the tutorial always shows small ones in the corner.
     counts: counter || G.mode === "tutorial" ? G.start : null,
     countStyle: counter ? "" : "corner",
@@ -379,8 +381,8 @@ const ABILITIES = [
   { id: "peek", name: "Peek", icon: "search", cost: 15, target: "cell", desc: "Reveals the answer for one cell." },
   { id: "counter", name: "Counter", icon: "hash", cost: 20, desc: "Shows every cell's live-neighbour count for 6 seconds." },
   { id: "paintball", name: "Paintball", icon: "splat", cost: 40, target: "cell", desc: "Reveals a 3×3 area around the cell you tap." },
-  { id: "rocket", name: "Rocket", icon: "rocket", cost: 45, target: "line", desc: "Reveals a whole row or column." },
-  { id: "scan", name: "Birth scan", icon: "radar", cost: 50, desc: "Outlines every cell that will be born." },
+  { id: "rocket", name: "Rocket", icon: "rocket", cost: 45, target: "line", desc: "Reveals a whole row or column (on big boards: the part on screen)." },
+  { id: "scan", name: "Birth scan", icon: "radar", cost: 50, desc: "Outlines every cell that will be born (on big boards: the ones on screen)." },
   { id: "shield", name: "Shield", icon: "shield", cost: 30, desc: "Your next wrong Check doesn't cost a heart." },
 ];
 const abilityById = (id) => ABILITIES.find((a) => a.id === id);
@@ -396,7 +398,7 @@ function renderAbilities() {
   if (bar.hidden) return;
   const busy = G.phase !== "solve";
   bar.innerHTML = ABILITIES.map((a) => {
-    const active = (a.id === "shield" && G.shield) || (a.id === "scan" && G.scan) || (a.id === "counter" && Date.now() < G.countUntil);
+    const active = (a.id === "shield" && G.shield) || (a.id === "scan" && G.scan && !isBig()) || (a.id === "counter" && Date.now() < G.countUntil);
     return `<button class="ability${active ? " active" : ""}" data-ability="${a.id}" ${busy ? "disabled" : ""}>
       ${icon(a.icon)}<span class="ab-name">${a.name}</span><span class="ab-cost">${coinsHTML(a.cost)}</span></button>`;
   }).join("");
@@ -406,7 +408,12 @@ function renderAbilities() {
 function useAbility(id) {
   const a = abilityById(id);
   if (G.phase !== "solve") return;
-  if ((id === "shield" && G.shield) || (id === "scan" && G.scan)) { toast(`${a.name} is already active`); return; }
+  if ((id === "shield" && G.shield) || (id === "scan" && G.scan && !isBig())) { toast(`${a.name} is already active`); return; }
+  // Big boards: Birth scan and Rocket only cover what's on screen, so zoom in first.
+  if (isBig() && (id === "scan" || id === "rocket")) {
+    const v = visibleCells();
+    if ((v.x1 - v.x0) * (v.y1 - v.y0) > ON_SCREEN_MAX ** 2) { toast(`Zoom in first: on big boards ${a.name} only covers what's on screen (up to ${ON_SCREEN_MAX}×${ON_SCREEN_MAX} cells).`, 3200); return; }
+  }
   if (S.coins < a.cost) { toast("Not enough coins"); openShop(); return; }
   if (a.target) {
     G.phase = "target";
@@ -424,11 +431,26 @@ function useAbility(id) {
     const game = G;
     setTimeout(() => { if (G === game && G.phase !== "done") { renderSolve(); renderAbilities(); } }, 6050);
   }
-  if (id === "scan") G.scan = true;
+  if (id === "scan") {
+    const v = visibleCells(), inView = (k) => { const [x, y] = parse(k); return x >= v.x0 && x < v.x1 && y >= v.y0 && y < v.y1; };
+    G.scan = new Set([...(G.scan || []), ...G.puzzle.answer.born.filter(inView)]);
+  }
   if (id === "shield") { G.shield = true; updateBar(); }
   toast(`${a.name}: ${a.desc}`);
   renderSolve();
   renderAbilities();
+}
+
+// The cells currently on screen (the whole board unless it's a zoomed custom board).
+const ON_SCREEN_MAX = 40;
+function visibleCells() {
+  const { w, h } = G.puzzle;
+  if (!isBig()) return { x0: 0, y0: 0, x1: w, y1: h };
+  const vp = $("boardViewport"), cell = baseCell() * zoom.scale;
+  return {
+    x0: Math.max(0, Math.floor(-zoom.tx / cell)), x1: Math.min(w, Math.ceil((vp.clientWidth - zoom.tx) / cell)),
+    y0: Math.max(0, Math.floor(-zoom.ty / cell)), y1: Math.min(h, Math.ceil((vp.clientHeight - zoom.ty) / cell)),
+  };
 }
 
 function charge(a) {
@@ -457,8 +479,9 @@ function applyTarget(k) {
   if (a.id === "peek") cells = [k];
   if (a.id === "paintball") for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) cells.push(key(x + dx, y + dy));
   if (a.id === "rocket") {
-    if (G.target.orient === "row") for (let i = 0; i < w; i++) cells.push(key(i, y));
-    else for (let i = 0; i < h; i++) cells.push(key(x, i));
+    const v = visibleCells();      // big boards: only the part of the line that's on screen
+    if (G.target.orient === "row") for (let i = v.x0; i < v.x1; i++) cells.push(key(i, y));
+    else for (let i = v.y0; i < v.y1; i++) cells.push(key(x, i));
   }
   cells = cells.filter((c) => { const [cx, cy] = parse(c); return cx >= 0 && cy >= 0 && cx < w && cy < h && !G.locked.has(c); });
   if (!cells.length) { toast("Those cells are already revealed"); return; }
@@ -480,7 +503,7 @@ function applyTarget(k) {
 function startPuzzle(puzzle) {
   Object.assign(G, {
     puzzle, start: new Set(puzzle.frames[0]), truth: outcomeMap(puzzle),
-    marks: new Map(), flags: new Set(), locked: new Set(), scan: false, countUntil: 0,
+    marks: new Map(), flags: new Set(), locked: new Set(), scan: null, countUntil: 0,
     phase: "solve", target: null,
   });
   for (const m of ["endModal", "continueModal"]) $(m).hidden = true;
@@ -620,7 +643,7 @@ function hintFor() {
   if (G.mode === "endless" && G.endless.steps === 0)
     return "Your answer becomes the next board. The edge is a wall: nothing exists outside it.";
   if (isBig() && (G.mode === "shared" || (S.diffStats[G.diff]?.solved || 0) < 2))
-    return "One big puzzle: the patterns overlap and run into each other. Tap anywhere to zoom in, pinch out to see it all. The minimap shows everything: tap it to jump there.";
+    return "One big puzzle: large patterns joined by bridges where they run into each other. Tap anywhere to zoom in, pinch out to see it all. The minimap shows everything: tap it to jump there.";
   if (G.mode === "shared") return "A friend sent you this puzzle. Solve it, then watch where it goes!";
   if (G.mode === "daily" || (G.mode === "play" && (S.diffStats[G.diff]?.solved || 0) < 2))
     return 'Live cells survive unless you tap them: once for <i class="sw die"></i> dies, twice for <i class="sw survive"></i> survives (optional). Tap empty cells that will be born <i class="sw born"></i>. Each wrong Check costs a heart.';
@@ -649,7 +672,7 @@ function updateBar() {
     $("gameStatus").innerHTML = "";
   } else if (G.mode === "daily") {
     $("gameTitle").textContent = `Daily #${store.dailyNumber(G.date)}`;
-    $("gameSub").textContent = new Date(G.date + "T12:00").toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+    $("gameSub").textContent = new Date(G.date + "T12:00").toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" }) + ` · ${dailyDifficulty(G.date).name}`;
     $("gameStatus").innerHTML = `${icon("flame")}${store.currentDailyStreak(S, G.date)}`;
   } else {
     $("gameTitle").textContent = "Rush";
@@ -713,7 +736,7 @@ async function check() {
   if (G.mode === "rush") return rushChecked(res);
   if (res.mistakes === 0) return solved();
 
-  // A wrong Check: flag the wrong marks (missed births only as a count) and take a heart.
+  // A wrong Check: flag the wrong marks (missed changes only as a count) and take a heart.
   const wrong = [], missed = [];
   for (const [k, v] of res.cells) (v === "wrong" ? wrong : v === "missed" ? missed : []).push(k);
   // Custom boards keep only the counts: a copy of a million-cell board per check is too much to save.
@@ -969,9 +992,9 @@ function showAttempt(i) {
   $("revPrev").disabled = i === 0;
   $("revNext").disabled = i === list.length - 1;
   renderBoard($("revBoard"), a.size, start, { marks, results });
-  const nWrong = a.wrong.length, nMissed = a.missed.length;
+  const nWrong = a.wrong.length, nMissedDie = a.missed.filter((k) => start.has(k)).length, nMissedBorn = a.missed.length - nMissedDie;
   $("revWhy").innerHTML = `<span class="prompt">${icon("search")}Tap the outlined cells to see what went wrong`
-    + `<small>${[nWrong ? plural(nWrong, "wrong cell") : "", nMissed ? plural(nMissed, "missed birth") : ""].filter(Boolean).join(" · ")}</small></span>`;
+    + `<small>${[nWrong ? plural(nWrong, "wrong cell") : "", nMissedDie ? plural(nMissedDie, "missed death") : "", nMissedBorn ? plural(nMissedBorn, "missed birth") : ""].filter(Boolean).join(" · ")}</small></span>`;
   $("revBoard").onclick = (e) => {
     const c = e.target.closest(".cell");
     if (!c) return;
@@ -1023,7 +1046,7 @@ function saveProgress() {
   if (!["solve", "target", "out"].includes(G.phase)) return;
   S.inProgress = {
     mode: G.mode, diff: G.diff, seed: G.seed, dims: G.dims || null,
-    marks: [...G.marks], flags: [...G.flags], locked: [...G.locked], scan: !!G.scan,
+    marks: [...G.marks], flags: [...G.flags], locked: [...G.locked], scan: G.scan ? [...G.scan] : null,
     hearts: G.hearts, continues: G.continues, attempts: G.attempts, used: G.used, shield: !!G.shield,
   };
   store.save(S);
@@ -1069,7 +1092,7 @@ async function resumePuzzle() {
   G.marks = new Map(sv.marks);
   G.flags = new Set(sv.flags);
   G.locked = new Set(sv.locked);
-  G.scan = !!sv.scan;
+  G.scan = Array.isArray(sv.scan) ? new Set(sv.scan) : sv.scan ? new Set(p.answer.born) : null;
   renderSolve();
   renderAbilities();
   updateBar();
@@ -1199,7 +1222,7 @@ async function playDifficulty(id, fresh = false, dims = null) {
 }
 
 // ---------- Custom size picker ----------
-const CUSTOM_PRESETS = [[25, 25], [50, 50], [75, 100], [100, 100], [250, 250], [500, 500], [1000, 1000]];
+const CUSTOM_PRESETS = [[20, 20], [30, 30], [50, 50], [75, 100], [100, 100], [150, 150], [200, 200]];
 function openCustom() {
   const last = S.customSize || { w: 50, h: 50 };
   $("customW").value = last.w;
@@ -1214,9 +1237,9 @@ function openCustom() {
 function customDims() { return { w: clampDim($("customW").value), h: clampDim($("customH").value) }; }
 function customInfo() {
   const { w, h } = customDims(), cells = w * h;
-  const blocks = Math.round(cells * 0.17), changes = Math.round(cells * 0.21);
-  const time = cells <= 900 ? "a few minutes" : cells <= 4000 ? "10–30 minutes" : cells <= 12000 ? "about an hour"
-    : cells <= 70000 ? "several hours" : "days, maybe weeks";
+  const blocks = Math.round(cells * 0.15), changes = Math.round(cells * 0.18);
+  const time = cells <= 900 ? "a few minutes" : cells <= 2500 ? "10–20 minutes" : cells <= 7500 ? "30–60 minutes"
+    : cells <= 22500 ? "a few hours" : "an evening or more";
   $("customInfo").innerHTML = `<b>${w}×${h}</b> · about ${blocks.toLocaleString()} blocks and ${changes.toLocaleString()} changes<br>`
     + `Takes ${time} · up to ${coinsHTML(Math.max(10, Math.min(3000, Math.round(changes / 3))))} + perfect bonus`;
   for (const id of ["customW", "customH"]) {

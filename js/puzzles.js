@@ -21,12 +21,12 @@ export const DIFFICULTIES = [
   { id: "hard", name: "Hard", size: 8, area: 6, live: [8, 12], changes: [7, 13], slack: 2, hide: 1, trap: 0.6, crowd: 2, all: true, dieRatio: 0.8, iters: 450 },
   { id: "very-hard", name: "Very hard", size: 9, area: 7, live: [10, 15], changes: [10, 17], slack: 3, hide: 1.5, trap: 0.8, crowd: 2, all: true, dieRatio: 0.7, iters: 550 },
   { id: "extreme", name: "Extreme", size: 10, area: 8, live: [13, 19], changes: [14, 23], slack: 3, hide: 2, trap: 1, crowd: 3, all: true, dieRatio: 0.6, iters: 650 },
-  // Custom: any width × height from 10 to 1000. One connected puzzle made of
+  // Custom: any width × height from 10 to 200. One connected puzzle made of
   // overlapping chunks (see bigpuzzle.js); the player picks the size.
   { id: "custom", name: "Custom", custom: true },
 ];
 export const difficulty = (id) => DIFFICULTIES.find((d) => d.id === id) || DIFFICULTIES[0];
-export const CUSTOM_MIN = 10, CUSTOM_MAX = 1000;
+export const CUSTOM_MIN = 10, CUSTOM_MAX = 200;
 export const clampDim = (n) => Math.max(CUSTOM_MIN, Math.min(CUSTOM_MAX, Math.round(+n) || CUSTOM_MIN));
 // The settings for one puzzle: a difficulty, plus the size for Custom.
 export function puzzleConfig(diffId, dims) {
@@ -188,7 +188,13 @@ export function fromTutorial(t) {
 }
 
 export const puzzleShape = (p) => shapeKey(new Set(p.frames[0]));
-export const dailyPuzzle = (dateStr) => makePuzzle(`daily-${dateStr}`, difficulty("medium"));
+// The daily gets harder through the week: Easy on Monday up to Extreme on Sunday.
+const DAILY_WEEK = ["extreme", "easy", "medium", "medium", "hard", "hard", "very-hard"];   // Sunday first
+export function dailyDifficulty(dateStr) {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  return difficulty(DAILY_WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]);
+}
+export const dailyPuzzle = (dateStr) => makePuzzle(`daily-${dateStr}`, dailyDifficulty(dateStr));
 
 // Rush starts very easy and gets harder as you go.
 export const rushConfig = (index) => difficulty(index < 5 ? "very-easy" : index < 12 ? "easy" : "medium");
@@ -282,7 +288,7 @@ export function starsFor(mistakes, slack = 1) {
 // The game rebuilds the exact board from the seed, so no links or servers are needed.
 // If the generator ever changes, bump GENERATOR_VERSION: old codes then fail the
 // check and the player is told the code is from another version.
-export const GENERATOR_VERSION = 3;
+export const GENERATOR_VERSION = 4;
 const B32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";            // Crockford base32: no I, L, O, U
 const WORDS = { "very-easy": "VEASY", easy: "EASY", medium: "MEDIUM", hard: "HARD", "very-hard": "VHARD", extreme: "EXTREME", custom: "CUSTOM" };
 const WORD_TO_ID = Object.fromEntries(Object.entries(WORDS).map(([id, w]) => [w, id]));

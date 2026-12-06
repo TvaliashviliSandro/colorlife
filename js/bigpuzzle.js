@@ -1,63 +1,138 @@
-// Custom boards (10×10 up to 1000×1000): one connected puzzle, not many small ones.
-// The board is covered by chunks about 10×10 on a jittered grid. Neighbouring chunks
-// overlap by 2–3 cells, so their patterns run into each other. Each chunk is searched
-// like a normal puzzle (see puzzles.js), with the cells already placed around it fixed:
-// it has to work together with what's there. A few grid slots stay empty, so the
-// board has some open ground too.
-// Everything runs on flat byte arrays: a 1000×1000 board is a million cells.
+// Custom boards (10×10 up to 200×200): one connected puzzle, not a random scatter.
+// The board is split into a few big areas with empty space between them. Each area
+// grows one big blob of patterns out of overlapping ~10×10 chunks. Neighbouring blobs
+// are joined by 1, 3 or 5 thin bridges, where the pattern on one side continues into
+// the other. Each chunk (and bridge) is searched like a normal puzzle (see puzzles.js)
+// with the cells already placed around it fixed, so it has to work with what's there.
 import { makeRng } from "./rng.js";
 
 // Each chunk aims for roughly a "Very hard" puzzle's mix of changes.
-const HIDE = 1.5, TRAP = 0.8, DIE_RATIO = 0.7;
-const EVAL_BUDGET = 400_000;        // total board checks: keeps a 1000×1000 board to a few seconds
+const HIDE = 1.5, TRAP = 0.8, DIE_RATIO = 0.35;   // few lonely deaths: lone dots are what makes a board look random
+const GAP = 5;            // empty space between blobs
+const AREA = 30;          // target size of one blob's area
+const SUB = 10;           // chunk size inside a blob
+const ITERS = 400;
 
 export function makeCustom(seed, W, H, onProgress) {
   const rng = makeRng(`custom:${W}x${H}:${seed}`);
   const live = new Uint8Array(W * H);
   const covered = new Uint8Array(W * H);       // part of an earlier chunk
-  const boxes = layout(rng, W, H);
-  const iters = Math.max(30, Math.min(260, Math.floor(EVAL_BUDGET / boxes.length)));
-  let lastReport = 0;
-  for (let i = 0; i < boxes.length; i++) {
-    chunk(rng, live, covered, W, H, boxes[i], iters);
-    const [x0, y0, x1, y1] = boxes[i];
+  const areas = layoutAreas(W, H);
+  const blobs = areas.map((a) => blobBoxes(rng, a));
+  const total = blobs.reduce((t, b) => t + b.length, 0);
+  let done = 0;
+  const run = (box) => {
+    chunk(rng, live, covered, W, H, box, ITERS);
+    const [x0, y0, x1, y1] = box;
     for (let y = y0; y < y1; y++) covered.fill(1, y * W + x0, y * W + x1);
-    if (onProgress && i - lastReport >= 200) { lastReport = i; onProgress(i / boxes.length); }
+  };
+  for (const boxes of blobs) for (const box of boxes) {
+    run(box);
+    if (onProgress && ++done % 20 === 0) onProgress(0.9 * done / total);
   }
+  for (const box of bridges(rng, areas, covered, W)) run(box);
   return finish(live, W, H);
 }
 
-// Chunk boxes [x0, y0, x1, y1) inside the border, so births always stay on the board.
-function layout(rng, W, H) {
-  const IW = W - 2, IH = H - 2, boxes = [];
-  const positions = (inner, size) => {
-    const stride = 8, n = Math.max(1, Math.ceil((inner - size) / stride) + 1), out = [];
-    for (let i = 0; i < n; i++) out.push(1 + (n === 1 ? Math.floor((inner - size) / 2) : Math.round(i * (inner - size) / (n - 1))));
+// Splits [1, 1 + inner) into n areas separated by GAP.
+function split(inner) {
+  const n = inner < 2 * 12 + GAP ? 1 : Math.max(2, Math.round((inner + GAP) / (AREA + GAP)));
+  const size = Math.floor((inner - GAP * (n - 1)) / n), extra = inner - GAP * (n - 1) - size * n;
+  const out = [];
+  let at = 1;
+  for (let i = 0; i < n; i++) {
+    const len = size + (i < extra ? 1 : 0);
+    out.push([at, at + len]);
+    at += len + GAP;
+  }
+  return out;
+}
+// Areas inside the 1-cell border, so births always stay on the board.
+function layoutAreas(W, H) {
+  const xs = split(W - 2), ys = split(H - 2), areas = [];
+  ys.forEach(([y0, y1], gy) => xs.forEach(([x0, x1], gx) => areas.push({ x0, y0, x1, y1, gx, gy })));
+  return areas;
+}
+
+// One blob: chunks on a grid inside the area, grown outwards from a random start
+// (every new chunk overlaps one already placed), covering about 70% of the grid.
+function blobBoxes(rng, a) {
+  const w = Math.min(SUB, a.x1 - a.x0), h = Math.min(SUB, a.y1 - a.y0);
+  const pos = (lo, hi, size) => {
+    const span = hi - lo - size, n = Math.max(1, Math.ceil(span / 7) + 1), out = [];
+    for (let i = 0; i < n; i++) out.push(lo + (n === 1 ? Math.floor(span / 2) : Math.round(i * span / (n - 1))));
     return out;
   };
-  const A = 10;
-  const ys = positions(IH, Math.min(A, IH)), xs = positions(IW, Math.min(A, IW));
-  for (const by of ys) for (const bx of xs) {
-    if (xs.length * ys.length > 2 && rng.chance(0.15)) continue;          // open ground
-    const w = Math.min(IW, 9 + rng.int(3)), h = Math.min(IH, 9 + rng.int(3));
-    const jx = rng.int(3) - 1, jy = rng.int(3) - 1;
-    const x0 = Math.max(1, Math.min(1 + IW - w, bx + jx)), y0 = Math.max(1, Math.min(1 + IH - h, by + jy));
-    boxes.push([x0, y0, x0 + w, y0 + h]);
+  const xs = pos(a.x0, a.x1, w), ys = pos(a.y0, a.y1, h);
+  const want = Math.max(1, Math.round(xs.length * ys.length * 0.7));
+  const taken = new Set(), order = [];
+  const keyOf = (i, j) => j * xs.length + i;
+  let frontier = [[rng.int(xs.length), rng.int(ys.length)]];
+  while (order.length < want && frontier.length) {
+    const [i, j] = frontier.splice(rng.int(frontier.length), 1)[0];
+    if (taken.has(keyOf(i, j))) continue;
+    taken.add(keyOf(i, j));
+    order.push([i, j]);
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const ni = i + di, nj = j + dj;
+      if (ni >= 0 && nj >= 0 && ni < xs.length && nj < ys.length && !taken.has(keyOf(ni, nj))) frontier.push([ni, nj]);
+    }
   }
-  if (!boxes.length) boxes.push([1, 1, 1 + Math.min(IW, 10), 1 + Math.min(IH, 10)]);
-  return boxes;
+  return order.map(([i, j]) => {
+    const x0 = Math.max(a.x0, Math.min(a.x1 - w, xs[i] + rng.int(3) - 1));
+    const y0 = Math.max(a.y0, Math.min(a.y1 - h, ys[j] + rng.int(3) - 1));
+    return [x0, y0, x0 + w, y0 + h];
+  });
+}
+
+// Bridges between side-by-side blobs: a thin band across the gap, reaching 2 cells
+// into both blobs, so the patterns on either side meet and continue each other.
+function bridges(rng, areas, covered, W) {
+  const out = [];
+  const find = (gx, gy) => areas.find((a) => a.gx === gx && a.gy === gy);
+  for (const a of areas) {
+    for (const [b, across] of [[find(a.gx + 1, a.gy), true], [find(a.gx, a.gy + 1), false]]) {
+      if (!b) continue;
+      // along: the shared side's direction; across: from a to b
+      const lo = across ? Math.max(a.y0, b.y0) : Math.max(a.x0, b.x0);
+      const hi = across ? Math.min(a.y1, b.y1) : Math.min(a.x1, b.x1);
+      const span = hi - lo;
+      const k = span >= 24 ? [1, 1, 3, 3, 5][rng.int(5)] : span >= 12 ? [1, 3][rng.int(2)] : 1;
+      const cov = (u, v) => (across ? covered[v * W + u] : covered[u * W + v]);   // u across, v along
+      const aEnd = across ? a.x1 : a.y1, bStart = across ? b.x0 : b.y0;
+      const aStart = across ? a.x0 : a.y0, bEnd = across ? b.x1 : b.y1;
+      const made = [];
+      for (let i = 0; i < k; i++) {
+        const segLo = lo + Math.floor(i * span / k), segHi = lo + Math.floor((i + 1) * span / k);
+        let best = null;
+        for (let t = 0; t < 8; t++) {
+          const thick = 3 + rng.int(3), v0 = segLo + rng.int(Math.max(1, segHi - segLo - thick + 1)), v1 = Math.min(hi, v0 + thick);
+          // where each blob really ends inside this band
+          let ua = -1, ub = -1;
+          for (let u = aEnd - 1; u >= aStart && ua < 0; u--) for (let v = v0; v < v1; v++) if (cov(u, v)) { ua = u; break; }
+          for (let u = bStart; u < bEnd && ub < 0; u++) for (let v = v0; v < v1; v++) if (cov(u, v)) { ub = u; break; }
+          if (ua < 0 || ub < 0) continue;
+          const len = ub - ua;
+          if (!best || len < best.len) best = { len, u0: ua - 1, u1: ub + 2, v0, v1 };
+        }
+        if (best && best.len <= GAP + 12) made.push(best);
+      }
+      for (const m of made) out.push(across ? [m.u0, m.v0, m.u1, m.v1] : [m.v0, m.u0, m.v1, m.u1]);
+    }
+  }
+  return out;
 }
 
 // Searches one chunk: moves its own cells around (cells from earlier chunks stay put),
 // scoring everything the move can affect (the box plus a 1-cell ring).
 function chunk(rng, live, covered, W, H, [x0, y0, x1, y1], iters) {
-  const free = [];
-  let existing = 0;
+  const free = [], placed = [];         // placed: cells from earlier chunks inside this box
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
     const i = y * W + x;
-    if (live[i]) existing++;
+    if (live[i]) placed.push(i);
     else if (!covered[i]) free.push(i);
   }
+  const existing = placed.length;
   if (free.length < 4) return;
   const rx0 = Math.max(0, x0 - 1), ry0 = Math.max(0, y0 - 1), rx1 = Math.min(W, x1 + 1), ry1 = Math.min(H, y1 + 1);
   const ringCells = (rx1 - rx0) * (ry1 - ry0);
@@ -66,17 +141,22 @@ function chunk(rng, live, covered, W, H, [x0, y0, x1, y1], iters) {
     lo: Math.round(ringCells * 0.13), hi: Math.round(ringCells * 0.22),
   };
   const area = (x1 - x0) * (y1 - y0);
-  const target = Math.round(area * (0.16 + rng.next() * 0.07));
+  const target = Math.round(area * (0.19 + rng.next() * 0.05));
   const want = Math.min(Math.floor(free.length * 0.6), Math.max(3, target - existing));
   const inBox = (x, y) => x >= x0 && y >= y0 && x < x1 && y < y1;
 
-  // Start: a loose scatter, mostly near cells already placed.
+  // Start: a loose scatter, mostly near cells already placed (ours or an earlier chunk's),
+  // so the new patterns grow out of what's there instead of starting from scratch.
   const own = [];
+  const anchor = () => {
+    const n = own.length + placed.length, r = rng.int(n);
+    return r < own.length ? own[r] : placed[r - own.length];
+  };
   for (let t = 0; own.length < want && t < want * 30; t++) {
     let i;
-    if (!own.length || rng.chance(0.3)) i = free[rng.int(free.length)];
+    if ((!own.length && !placed.length) || rng.chance(0.12)) i = free[rng.int(free.length)];
     else {
-      const j = own[rng.int(own.length)], x = (j % W) + rng.int(5) - 2, y = ((j / W) | 0) + rng.int(5) - 2;
+      const j = anchor(), x = (j % W) + rng.int(5) - 2, y = ((j / W) | 0) + rng.int(5) - 2;
       if (!inBox(x, y)) continue;
       i = y * W + x;
     }
@@ -92,9 +172,9 @@ function chunk(rng, live, covered, W, H, [x0, y0, x1, y1], iters) {
     let add = -1;
     for (let t = 0; t < 20; t++) {
       let i;
-      if (rng.chance(0.15)) i = free[rng.int(free.length)];
+      if (rng.chance(0.08)) i = free[rng.int(free.length)];
       else {
-        const j = own[rng.int(own.length)], x = (j % W) + rng.int(5) - 2, y = ((j / W) | 0) + rng.int(5) - 2;
+        const j = anchor(), x = (j % W) + rng.int(5) - 2, y = ((j / W) | 0) + rng.int(5) - 2;
         if (!inBox(x, y)) continue;
         i = y * W + x;
       }
@@ -156,8 +236,8 @@ function score(a, cfg) {
   s += Math.min(a.crowded, cfg.crowd) * 3 - Math.max(0, a.crowded - cfg.crowd) * 3;
   if (!a.crowded) s -= 10;
   if (!a.lonely) s -= 10;
-  s -= Math.max(0, a.lonely - a.born * DIE_RATIO) * 4;
-  s -= a.isolated * 6;
+  s -= Math.max(0, a.lonely - a.born * DIE_RATIO) * 6;
+  s -= a.isolated * 10;
   if (!a.survive) s -= 8;
   if (changes < cfg.lo) s -= (cfg.lo - changes) * 6;
   if (changes > cfg.hi) s -= (changes - cfg.hi) * 6;

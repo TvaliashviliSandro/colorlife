@@ -1,5 +1,5 @@
 // Custom boards are drawn on a canvas instead of one element per cell:
-// a 1000×1000 board is a million cells.
+// a 200×200 board is 40,000 cells.
 // · Far away: a 1-pixel-per-cell picture of the board (the "bitmap"), scaled to fit.
 // · Close up: only the visible cells, drawn like the normal board (marks, rings, badges).
 // The camera (scale, tx, ty) belongs to app.js; this file only draws and finds cells.
@@ -44,13 +44,17 @@ export function createBoardCanvas(canvas) {
     if (r === "wrong" && far) return "die";
     const m = o.marks?.get(k);
     if (m) return m;
-    if (r === "missed") return "born";
+    if (r === "missed") return missedDeath(k) ? "die" : "born";
     const out = o.outcome?.get(k);
     if (out === "die") return "dieTint";
     if (live.has(k)) return out === "born" ? "born" : "live";
     if (o.scan?.has(k)) return "scanTint";
     return "empty";
   }
+
+  // A missed change is either a death (a live cell left unmarked) or a birth.
+  // Once the answer is shown, `live` is the next step, so ask the outcome instead.
+  const missedDeath = (k) => (o.outcome ? o.outcome.get(k) === "die" : live.has(k));
 
   function setBoard(w, h) {
     W = w; H = h;
@@ -143,9 +147,9 @@ export function createBoardCanvas(canvas) {
     if (out) ring(sx, sy, s, col[out], Math.max(2, s * 0.08), false);
     const r = o.results?.get(k) || (o.flags?.has(k) ? "wrong" : null);
     if (r === "wrong") ring(sx, sy, s, col.die, Math.max(2, s * 0.09), false);
-    if (r === "missed") ring(sx, sy, s, col.born, Math.max(2, s * 0.09), true);
+    if (r === "missed") ring(sx, sy, s, missedDeath(k) ? col.die : col.born, Math.max(2, s * 0.09), true);
     if (o.results && r) {                              // corner badge after the answer is shown
-      ctx.fillStyle = col[r === "ok" ? "survive" : r === "wrong" ? "die" : "born"];
+      ctx.fillStyle = col[r === "ok" ? "survive" : r === "wrong" || missedDeath(k) ? "die" : "born"];
       ctx.beginPath(); ctx.arc(sx + s - s * 0.12, sy + s * 0.12, s * 0.16, 0, Math.PI * 2); ctx.fill();
     }
     if (o.scan?.has(k) && !m) ring(sx, sy, s, col.born, Math.max(1.5, s * 0.06), true);

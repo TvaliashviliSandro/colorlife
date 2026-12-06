@@ -2,8 +2,6 @@
 // Bumping the key resets every player's progress on their next launch.
 const KEY = "colorlife.game.v3";
 const OLD_KEYS = ["colorlife.game.v1", "colorlife.game.v2"];
-export const MAX_LIVES = 5;
-export const LIFE_REGEN_MS = 15 * 60 * 1000;
 const LAUNCH = "2026-11-22";      // Daily #1
 
 const defaults = () => ({
@@ -17,7 +15,6 @@ const defaults = () => ({
   simSpeed: 1,               // replay speed in the end popup
   abilityUses: {},           // ability id -> times used (playtest feedback)
   coins: 0, totalStars: 0,
-  lives: MAX_LIVES, livesAt: Date.now(),
   perfectStreak: 0, bestPerfect: 0,
   daily: { last: null, streak: 0, best: 0, results: {}, freeRepair: null, repaired: [] },
   customSize: null,          // last Custom board size { w, h }
@@ -41,6 +38,7 @@ export function load() {
       // Saves from the old level system: anyone past level 5 has done the tutorial.
       if (saved.level > 5) saved.tutorialDone = true;
       delete saved.level; delete saved.attempt;
+      delete saved.lives; delete saved.livesAt;      // the old refilling-lives system is gone
       // Old themes: Classic is now Dark, Paper is replaced by the new Light.
       if (saved.theme === "classic") saved.theme = "dark";
       if (saved.theme === "paper" || saved.theme === "neon") saved.theme = "light";
@@ -55,29 +53,6 @@ export function load() {
 
 export function save(s) {
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (_) {}
-}
-
-// ---------- Hearts ----------
-export function tickLives(s, now = Date.now()) {
-  if (s.lives >= MAX_LIVES) { s.lives = MAX_LIVES; s.livesAt = now; return; }
-  const gained = Math.floor((now - s.livesAt) / LIFE_REGEN_MS);
-  if (gained > 0) {
-    s.lives = Math.min(MAX_LIVES, s.lives + gained);
-    s.livesAt = s.lives >= MAX_LIVES ? now : s.livesAt + gained * LIFE_REGEN_MS;
-  }
-}
-export function nextLifeIn(s, now = Date.now()) {
-  return s.lives >= MAX_LIVES ? 0 : Math.max(0, s.livesAt + LIFE_REGEN_MS - now);
-}
-export function loseLife(s, now = Date.now()) {
-  tickLives(s, now);
-  if (s.lives >= MAX_LIVES) s.livesAt = now;
-  s.lives = Math.max(0, s.lives - 1);
-}
-export function gainLife(s, now = Date.now()) {
-  tickLives(s, now);
-  s.lives = Math.min(MAX_LIVES, s.lives + 1);
-  if (s.lives >= MAX_LIVES) s.livesAt = now;
 }
 
 // ---------- Per-difficulty stats ----------
