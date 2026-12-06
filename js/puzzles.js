@@ -2,6 +2,7 @@
 // exactly (the daily puzzle uses the date as its seed).
 import { makeRng, hashString } from "./rng.js";
 import { key, parse, fromList, step, inBoard, sameCells, outcome, neighbours, shapeKey } from "./life.js";
+import { makeCustom } from "./bigpuzzle.js";
 
 // ---------- Difficulties ----------
 // size: board width · area: the centred square where live cells are placed
@@ -10,20 +11,30 @@ import { key, parse, fromList, step, inBoard, sameCells, outcome, neighbours, sh
 // The rest steers the generator (see "Board generation"):
 //   hide  – reward births whose three parents don't touch each other (hard to spot)
 //   trap  – reward empty cells with 2 or 4 neighbours (look like births, aren't)
-//   crowd – overcrowded deaths allowed before they're penalised
-//   dieRatio – deaths allowed per birth before they're penalised (below 1 = more births than deaths)
+//   crowd – overcrowded deaths (4+ neighbours) wanted on each board
+//   all   – every rule must show up: survive, lonely death, crowded death, birth
+//   dieRatio – lonely deaths allowed per birth (below 1 = more births than deaths)
 export const DIFFICULTIES = [
   { id: "very-easy", name: "Very easy", size: 5, area: 3, live: [3, 4], changes: [1, 3], slack: 1, hide: 0, trap: 0, crowd: 0, dieRatio: 1.5, iters: 150 },
-  { id: "easy", name: "Easy", size: 6, area: 4, live: [4, 6], changes: [2, 5], slack: 1, hide: 0, trap: 0.2, crowd: 0, dieRatio: 1.2, iters: 200 },
-  { id: "medium", name: "Medium", size: 7, area: 5, live: [5, 8], changes: [4, 8], slack: 1, hide: 0.5, trap: 0.4, crowd: 1, dieRatio: 1, iters: 300 },
-  { id: "hard", name: "Hard", size: 8, area: 6, live: [7, 11], changes: [7, 12], slack: 2, hide: 1, trap: 0.6, crowd: 1, dieRatio: 0.8, iters: 400 },
-  { id: "very-hard", name: "Very hard", size: 9, area: 7, live: [9, 14], changes: [10, 16], slack: 3, hide: 1.5, trap: 0.8, crowd: 2, dieRatio: 0.7, iters: 500 },
-  { id: "extreme", name: "Extreme", size: 10, area: 8, live: [12, 18], changes: [14, 22], slack: 3, hide: 2, trap: 1, crowd: 2, dieRatio: 0.6, iters: 600 },
-  // Giant: a 100×100 board with 8–11 separate hard patterns and a few still lifes
-  // (decoys that don't change) scattered across it. Find them all, then solve each.
-  { id: "giant", name: "Giant", size: 100, giant: true, live: [80, 220], changes: [90, 260], slack: 6 },
+  { id: "easy", name: "Easy", size: 6, area: 4, live: [5, 7], changes: [3, 6], slack: 1, hide: 0, trap: 0.2, crowd: 1, all: true, dieRatio: 1.2, iters: 250 },
+  { id: "medium", name: "Medium", size: 7, area: 5, live: [6, 9], changes: [5, 9], slack: 1, hide: 0.5, trap: 0.4, crowd: 1, all: true, dieRatio: 1, iters: 350 },
+  { id: "hard", name: "Hard", size: 8, area: 6, live: [8, 12], changes: [7, 13], slack: 2, hide: 1, trap: 0.6, crowd: 2, all: true, dieRatio: 0.8, iters: 450 },
+  { id: "very-hard", name: "Very hard", size: 9, area: 7, live: [10, 15], changes: [10, 17], slack: 3, hide: 1.5, trap: 0.8, crowd: 2, all: true, dieRatio: 0.7, iters: 550 },
+  { id: "extreme", name: "Extreme", size: 10, area: 8, live: [13, 19], changes: [14, 23], slack: 3, hide: 2, trap: 1, crowd: 3, all: true, dieRatio: 0.6, iters: 650 },
+  // Custom: any width × height from 10 to 1000. One connected puzzle made of
+  // overlapping chunks (see bigpuzzle.js); the player picks the size.
+  { id: "custom", name: "Custom", custom: true },
 ];
 export const difficulty = (id) => DIFFICULTIES.find((d) => d.id === id) || DIFFICULTIES[0];
+export const CUSTOM_MIN = 10, CUSTOM_MAX = 1000;
+export const clampDim = (n) => Math.max(CUSTOM_MIN, Math.min(CUSTOM_MAX, Math.round(+n) || CUSTOM_MIN));
+// The settings for one puzzle: a difficulty, plus the size for Custom.
+export function puzzleConfig(diffId, dims) {
+  const d = difficulty(diffId);
+  if (!d.custom) return d;
+  const w = clampDim(dims?.w), h = clampDim(dims?.h);
+  return { ...d, w, h, size: Math.max(w, h) };
+}
 
 // ---------- Tutorial: one rule at a time ----------
 export const TUTORIAL = [
@@ -47,10 +58,10 @@ export const TUTORIAL = [
 export function analyse(start) {
   const next = step(start);
   const o = outcome(start, next);
-  let crowded = 0, isolated = 0, traps = 0, hidden = 0;
+  let crowded = 0, lonely = 0, isolated = 0, traps = 0, hidden = 0;
   for (const k of o.die) {
     const [x, y] = parse(k), n = neighbours(start, x, y);
-    if (n >= 4) crowded++;
+    if (n >= 4) crowded++; else lonely++;
     if (n === 0) isolated++;
   }
   const seen = new Set();
@@ -72,14 +83,17 @@ export function analyse(start) {
     const links = [touch(ps[0], ps[1]), touch(ps[0], ps[2]), touch(ps[1], ps[2])].filter(Boolean).length;
     if (links < 2) hidden++;
   }
-  return { next, o, born: o.born.size, die: o.die.size, survive: o.survive.size, crowded, isolated, traps, hidden };
+  return { next, o, born: o.born.size, die: o.die.size, survive: o.survive.size, crowded, lonely, isolated, traps, hidden };
 }
 
-function score(a, cfg) {
+export function score(a, cfg) {
   const changes = a.born + a.die;
   let s = a.born * 3 + a.hidden * cfg.hide + a.traps * cfg.trap;
-  s -= Math.max(0, a.crowded - cfg.crowd) * 3;
-  s -= Math.max(0, a.die - a.born * cfg.dieRatio) * 4;
+  // Overcrowding: up to cfg.crowd crowded deaths are welcome, more turn the board into a blob.
+  s += Math.min(a.crowded, cfg.crowd) * 3 - Math.max(0, a.crowded - cfg.crowd) * 3;
+  if (cfg.all && !a.crowded) s -= 10;
+  if (cfg.all && !a.lonely) s -= 10;
+  s -= Math.max(0, a.lonely - a.born * cfg.dieRatio) * 4;
   s -= a.isolated * 6;
   if (!a.survive) s -= 8;
   if (changes >= 3 && !a.die) s -= 6;
@@ -137,70 +151,32 @@ function acceptable(start, a, cfg) {
   const changes = a.born + a.die;
   if (changes < cfg.changes[0] || changes > cfg.changes[1]) return false;
   if (changes >= 3 && (!a.survive || !a.die || !a.born)) return false;
+  if (cfg.all && (!a.crowded || !a.lonely)) return false;
   return true;
 }
 
 // Same seed + same difficulty = same puzzle, always (that's what makes puzzle codes work).
-export function makePuzzle(seed, cfg) {
-  if (cfg.giant) return makeGiant(seed, cfg);
+export function makePuzzle(seed, cfg, onProgress) {
+  if (cfg.custom) {
+    const r = makeCustom(seed, cfg.w, cfg.h, onProgress);
+    const changes = r.born.length + r.die.length;
+    return {
+      size: cfg.size, w: cfg.w, h: cfg.h, custom: true, slack: Math.max(6, Math.round(changes * 0.02)),
+      frames: [r.start, r.next], answer: { survive: r.survive, die: r.die, born: r.born },
+    };
+  }
   const rng = makeRng(`${cfg.id}:${seed}`);
-  for (let tries = 0; tries < 40; tries++) {
+  for (let tries = 0; tries < 60; tries++) {
     const r = search(rng, cfg);
     if (acceptable(r.cells, r.a, cfg)) return build(r.cells, r.a.next, cfg.size, cfg.slack);
   }
   return fromTutorial(TUTORIAL[4]);   // never expected; keeps the game playable
 }
 
-// ---------- Giant: many separate patterns on a 100×100 board ----------
-// Patterns are at least GIANT_GAP cells apart, so they never affect each other.
-const GIANT_GAP = 5;
-const GIANT_PARTS = ["hard", "very-hard", "very-hard", "extreme", "extreme"];
-// Still lifes: they look like they should change, but don't.
-const STILL = [
-  [[0, 0], [1, 0], [0, 1], [1, 1]],                                   // block
-  [[1, 0], [2, 0], [0, 1], [3, 1], [1, 2], [2, 2]],                   // beehive
-  [[1, 0], [2, 0], [0, 1], [3, 1], [1, 2], [3, 2], [2, 3]],           // loaf
-  [[0, 0], [1, 0], [0, 1], [2, 1], [1, 2]],                           // boat
-  [[1, 0], [0, 1], [2, 1], [1, 2]],                                   // tub
-];
-
-function makeGiant(seed, cfg) {
-  const rng = makeRng(`giant:${seed}`);
-  const n = cfg.size, start = new Set(), boxes = [];
-  const place = (cells) => {
-    let w = 0, h = 0;
-    for (const [x, y] of cells) { w = Math.max(w, x + 1); h = Math.max(h, y + 1); }
-    for (let t = 0; t < 400; t++) {
-      const ox = 2 + rng.int(n - w - 4), oy = 2 + rng.int(n - h - 4);
-      const box = [ox, oy, ox + w, oy + h];
-      if (boxes.some((b) => box[0] < b[2] + GIANT_GAP && b[0] < box[2] + GIANT_GAP && box[1] < b[3] + GIANT_GAP && b[1] < box[3] + GIANT_GAP)) continue;
-      boxes.push(box);
-      for (const [x, y] of cells) start.add(key(ox + x, oy + y));
-      return true;
-    }
-    return false;
-  };
-  const parts = 8 + rng.int(4);
-  for (let i = 0; i < parts; i++) {
-    const part = difficulty(GIANT_PARTS[rng.int(GIANT_PARTS.length)]);
-    const r = makePuzzle(`${seed}-${i}`, { ...part, iters: Math.round(part.iters * 0.6) });
-    const cells = r.frames[0].map(parse);
-    const mx = Math.min(...cells.map((c) => c[0])), my = Math.min(...cells.map((c) => c[1]));
-    place(cells.map(([x, y]) => [x - mx, y - my]));
-  }
-  const decoys = 2 + rng.int(3);
-  for (let i = 0; i < decoys; i++) {
-    let shape = STILL[rng.int(STILL.length)];
-    if (rng.chance(0.5)) shape = shape.map(([x, y]) => [y, x]);
-    place(shape);
-  }
-  return build(start, step(start), n, cfg.slack);
-}
-
 function build(start, next, size, slack = 1) {
   const o = outcome(start, next);
   return {
-    size, slack,
+    size, w: size, h: size, slack,
     frames: [[...start], [...next]],
     answer: { survive: [...o.survive], die: [...o.die], born: [...o.born] },
   };
@@ -302,12 +278,13 @@ export function starsFor(mistakes, slack = 1) {
 // ---------- Puzzle codes ----------
 // A friend's puzzle is shared as a short code like HARD-K3QP-9MZ2X:
 // the difficulty, an 8-character seed, and 1 check character (catches typos).
+// Custom boards add their size: CUSTOM-75X100-K3QP-9MZ2X.
 // The game rebuilds the exact board from the seed, so no links or servers are needed.
 // If the generator ever changes, bump GENERATOR_VERSION: old codes then fail the
 // check and the player is told the code is from another version.
-export const GENERATOR_VERSION = 2;
+export const GENERATOR_VERSION = 3;
 const B32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";            // Crockford base32: no I, L, O, U
-const WORDS = { "very-easy": "VEASY", easy: "EASY", medium: "MEDIUM", hard: "HARD", "very-hard": "VHARD", extreme: "EXTREME", giant: "GIANT" };
+const WORDS = { "very-easy": "VEASY", easy: "EASY", medium: "MEDIUM", hard: "HARD", "very-hard": "VHARD", extreme: "EXTREME", custom: "CUSTOM" };
 const WORD_TO_ID = Object.fromEntries(Object.entries(WORDS).map(([id, w]) => [w, id]));
 
 export function newSeed(random = Math.random) {
@@ -317,21 +294,32 @@ export function newSeed(random = Math.random) {
 }
 const checkChar = (word, seed) => B32[hashString(`v${GENERATOR_VERSION}|${word}|${seed}`) % 32];
 
-export function puzzleCode(diffId, seed) {
+// dims: { w, h } for Custom boards.
+export function puzzleCode(diffId, seed, dims) {
   const w = WORDS[diffId];
-  return `${w}-${seed.slice(0, 4)}-${seed.slice(4)}${checkChar(w, seed)}`;
+  const word = diffId === "custom" ? `${w}-${dims.w}X${dims.h}` : w;
+  return `${word}-${seed.slice(0, 4)}-${seed.slice(4)}${checkChar(word, seed)}`;
 }
 
-// Finds a puzzle code in whatever was pasted. Returns { diffId, seed } or { error }.
+// Finds a puzzle code in whatever was pasted. Returns { diffId, seed, dims? } or { error }.
 export function readPuzzleCode(text) {
   const t = String(text || "").trim();
   if (!t) return { error: "Type or paste a puzzle code." };
   if (/https?:|:\/\/|www\./i.test(t)) return { error: "Links don't work here. Paste just the code, like HARD-K3QP-9MZ2X." };
-  const m = t.toUpperCase().match(/\b(VEASY|EASY|MEDIUM|HARD|VHARD|EXTREME|GIANT)[\s-]*([0-9A-Z]{4})[\s-]*([0-9A-Z]{4})([0-9A-Z])\b/);
-  if (!m) return { error: "That isn't a puzzle code. Codes look like HARD-K3QP-9MZ2X." };
+  const up = t.toUpperCase();
   const fix = (s) => s.replace(/O/g, "0").replace(/[IL]/g, "1");
-  const word = m[1], seed = fix(m[2] + m[3]), check = fix(m[4]);
-  if ([...seed].some((c) => !B32.includes(c)) || checkChar(word, seed) !== check)
+  let word, seed, check, dims;
+  const c = up.match(/\bCUSTOM[\s-]*(\d{2,4})\s*[X×*]\s*(\d{2,4})[\s-]*([0-9A-Z]{4})[\s-]*([0-9A-Z]{4})([0-9A-Z])\b/);
+  if (c) {
+    dims = { w: +c[1], h: +c[2] };
+    if (dims.w !== clampDim(dims.w) || dims.h !== clampDim(dims.h)) return { error: `Custom boards are ${CUSTOM_MIN} to ${CUSTOM_MAX} cells wide. Check the code.` };
+    word = `CUSTOM-${dims.w}X${dims.h}`; seed = fix(c[3] + c[4]); check = fix(c[5]);
+  } else {
+    const m = up.match(/\b(VEASY|EASY|MEDIUM|HARD|VHARD|EXTREME)[\s-]*([0-9A-Z]{4})[\s-]*([0-9A-Z]{4})([0-9A-Z])\b/);
+    if (!m) return { error: "That isn't a puzzle code. Codes look like HARD-K3QP-9MZ2X." };
+    word = m[1]; seed = fix(m[2] + m[3]); check = fix(m[4]);
+  }
+  if ([...seed].some((ch) => !B32.includes(ch)) || checkChar(word, seed) !== check)
     return { error: "That code has a typo, or it's from a different version of the game." };
-  return { diffId: WORD_TO_ID[word], seed };
+  return dims ? { diffId: "custom", seed, dims } : { diffId: WORD_TO_ID[word], seed };
 }

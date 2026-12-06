@@ -67,6 +67,12 @@
       </div>
     </nav>
 
+    <button class="repair-card" id="repairCard" hidden>
+      <i data-icon="flame"></i>
+      <span><b id="repairCardTitle"></b><span id="repairCardText"></span></span>
+      <i data-icon="chevron"></i>
+    </button>
+
     <div class="stats">
       <div><span class="stat-icon" style="--tint: var(--die)"><i data-icon="flame"></i></span><b id="statDaily">0</b><small>daily streak</small></div>
       <div><span class="stat-icon" style="--tint: var(--accent)"><i data-icon="sparkle"></i></span><b id="statPerfect">0</b><small>perfect in a row</small></div>
@@ -95,6 +101,7 @@
       </div>
       <div class="board-viewport" id="boardViewport">
         <div id="board" class="board"></div>
+        <canvas id="bigBoard" class="big-board" hidden></canvas>
         <button class="zoom-reset" id="zoomReset" hidden aria-label="Show the whole board"><i data-icon="fit"></i></button>
         <div class="zoom-tip" id="zoomTip" hidden>
           <div class="pinch-demo"><i></i><i></i></div>
@@ -211,6 +218,14 @@
     <h3 class="section-title">Colour themes</h3>
     <p class="muted section-note">Unlock with coins from your stars. More are coming.</p>
     <div id="themeList" class="theme-list"></div>
+    <div id="reminderSetting" hidden>
+      <h3 class="section-title">Daily reminder</h3>
+      <button class="mode" id="reminderToggle" style="--tint: var(--die)">
+        <span class="mode-icon"><i data-icon="flame"></i></span>
+        <span class="mode-text"><b>Streak reminder</b><small id="reminderSub"></small></span>
+        <span class="switch" id="reminderSwitch"></span>
+      </button>
+    </div>
   </section>
 
   <!-- ============ How to play ============ -->
@@ -286,6 +301,46 @@
       <input id="codeInput" class="code-input" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="HARD-XXXX-XXXXX" maxlength="80" />
       <p class="code-error" id="codeError"></p>
       <button class="primary wide big-btn" id="codeGo"><i data-icon="play"></i>Play this puzzle</button>
+    </div>
+  </div>
+
+  <!-- ============ Custom board size ============ -->
+  <div id="customModal" class="modal" hidden>
+    <div class="modal-card center-card">
+      <button class="icon-btn modal-close" id="customClose" aria-label="Close"><i data-icon="close"></i></button>
+      <div class="empty-icon"><i data-icon="fit"></i></div>
+      <h2>Custom board</h2>
+      <p class="muted">Pick any size from 10 to 1000. You get one big puzzle: the patterns overlap and run into each other.</p>
+      <div class="size-row">
+        <label><small>Width</small><input id="customW" class="code-input size-input" type="number" inputmode="numeric" min="10" max="1000" /></label>
+        <span class="size-x">×</span>
+        <label><small>Height</small><input id="customH" class="code-input size-input" type="number" inputmode="numeric" min="10" max="1000" /></label>
+      </div>
+      <div class="preset-row" id="customPresets"></div>
+      <p class="muted small-print" id="customInfo"></p>
+      <button class="primary wide big-btn" id="customGo"><i data-icon="play"></i>Build the board</button>
+    </div>
+  </div>
+
+  <!-- ============ Missed a day: repair the daily streak ============ -->
+  <div id="repairModal" class="modal" hidden>
+    <div class="modal-card center-card">
+      <div class="empty-icon flame-icon"><i data-icon="flame"></i></div>
+      <h2 id="repairTitle">Your streak broke</h2>
+      <p class="muted" id="repairText"></p>
+      <button class="primary wide big-btn" id="repairGo"></button>
+      <button class="soft wide" id="repairSkip">Start a new streak</button>
+    </div>
+  </div>
+
+  <!-- ============ Daily reminder (Android app) ============ -->
+  <div id="remindModal" class="modal" hidden>
+    <div class="modal-card center-card">
+      <div class="empty-icon"><i data-icon="calendar"></i></div>
+      <h2>Keep your streak?</h2>
+      <p class="muted">Get one reminder in the evening, only on days you haven't played the daily puzzle yet.</p>
+      <button class="primary wide big-btn" id="remindYes"><i data-icon="check"></i>Remind me</button>
+      <button class="soft wide" id="remindNo">No thanks</button>
     </div>
   </div>
 
@@ -378,7 +433,7 @@
   <div id="toast" class="toast" hidden></div>
 
   <!-- Blocks extra taps while a page changes; the spinner only shows if it takes a moment. -->
-  <div id="loader" class="loader" hidden><span class="spinner"></span></div>
+  <div id="loader" class="loader" hidden><span class="spinner"></span><span class="loader-text" id="loaderText"></span></div>
 
   <script type="module" src="js/app.js"></script>
 </body>

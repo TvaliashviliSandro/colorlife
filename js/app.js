@@ -3,22 +3,29 @@
 // and every player gets a big pile of coins to try abilities and continues.
 import {
   DIFFICULTIES, difficulty, TUTORIAL, fromTutorial, makePuzzle, puzzleShape, dailyPuzzle, rushConfig, grade,
-  endlessStart, endlessRound, ENDLESS_SIZE, puzzleCode, readPuzzleCode, newSeed,
+  endlessStart, endlessRound, ENDLESS_SIZE, puzzleCode, readPuzzleCode, newSeed, puzzleConfig, clampDim, CUSTOM_MIN, CUSTOM_MAX,
 } from "./puzzles.js";
+import { createBoardCanvas } from "./boardcanvas.js";
 import { key, parse, neighbours, step } from "./life.js";
 import * as store from "./store.js";
 import { THEMES, APPEARANCES, FREE, applyTheme, previewVars } from "./themes.js";
 import { openPlayground, closePlayground } from "./playground.js";
 import { createSim } from "./sim.js";
 import { icon, hydrateIcons } from "./icons.js";
+import { canRemind, askReminderPermission, scheduleReminders } from "./notify.js";
 import { NATIVE, initAds, showRewardedAd, initBilling, PACKS, priceOf, buyPack as buyPackNative } from "./monetize.js";
 
 const $ = (id) => document.getElementById(id);
 const RUSH_MS = 60_000;
 const HEARTS = 3;
 const AD_COINS = 50, AD_COINS_PER_DAY = 5, DAILY_BONUS = 100;
-const PLAY_COINS = { "very-easy": 6, easy: 8, medium: 12, hard: 18, "very-hard": 25, extreme: 35, giant: 150 };
-const BIG = 20;            // boards wider than this (Giant) get the big-board treatment
+const PLAY_COINS = { "very-easy": 6, easy: 8, medium: 12, hard: 18, "very-hard": 25, extreme: 35, custom: 10 };
+// Custom boards pay by how much changes on them: about 1 coin for every 3 changes.
+const playCoins = () => {
+  if (G.diff !== "custom") return PLAY_COINS[G.diff];
+  const a = G.puzzle.answer;
+  return Math.max(10, Math.min(3000, Math.round((a.die.length + a.born.length) / 3)));
+};
 
 hydrateIcons();
 const S = store.load();
@@ -65,7 +72,7 @@ function earn(n) {
 
 // ---------- Navigation (also makes Android's back button work) ----------
 const SCREENS = ["home", "game", "themes", "playground", "difficulty", "shop", "leaders"];
-const MODALS = ["rules", "lesson", "continueModal", "endModal", "buyModal", "intro", "resumeModal", "codeModal"];
+const MODALS = ["rules", "lesson", "continueModal", "endModal", "buyModal", "intro", "resumeModal", "codeModal", "customModal", "repairModal", "remindModal"];
 // Page changes: a transparent layer blocks extra taps for a moment, and a spinner
 // appears if the change takes longer than a blink (e.g. rewinding history on Android).
 let navTimer, navGuard, awaitingPop = false;
@@ -100,6 +107,7 @@ function back() {
   history.back();
 }
 function leaveScreen() {
+  loadToken++;                 // a board still being built is no longer wanted
   saveProgress();
   stopRush();
   closePlayground();
@@ -157,6 +165,14 @@ function refreshHome() {
   $("endlessSub").textContent = S.endlessBest ? `One pattern, step after step · best ${plural(S.endlessBest, "step")}` : "One pattern, step after step";
   $("rushSub").textContent = `60 seconds · best ${S.rushBest}`;
   $("statDaily").textContent = store.currentDailyStreak(S, d);
+  const broken = store.repairableStreak(S, d);
+  $("repairCard").hidden = !broken;
+  if (broken) {
+    $("repairCardTitle").textContent = `Repair your ${broken}-day streak`;
+    $("repairCardText").textContent = store.freeRepairLeft(S, d) ? "You missed yesterday. Your free monthly repair is ready." : `You missed yesterday. Repair it for ${store.REPAIR_COST} coins.`;
+  }
+  // After the first daily: offer the evening reminder once (Android app only).
+  if (done && S.reminders === null && canRemind() && $("endModal").hidden) setTimeout(() => { if (current === "home") $("remindModal").hidden = false; }, 400);
   $("statPerfect").textContent = S.perfectStreak;
   $("statStars").textContent = S.totalStars;
 }
@@ -195,12 +211,17 @@ function cellHTML(k, x, y, live, o, delay) {
 }
 function renderBoard(el, size, live, o = {}) {
   el.style.setProperty("--n", size);
-  el.classList.toggle("big", size > BIG);
-  const delay = size <= BIG;        // the ripple animation would take seconds on a giant board
   let html = "";
   for (let y = 0; y < size; y++)
-    for (let x = 0; x < size; x++) html += cellHTML(key(x, y), x, y, live, o, delay);
+    for (let x = 0; x < size; x++) html += cellHTML(key(x, y), x, y, live, o, true);
   el.innerHTML = html;
+}
+// Custom boards are drawn on a canvas (see boardcanvas.js); the rest use one element per cell.
+const bigBoard = createBoardCanvas($("bigBoard"));
+const isBig = () => !!G?.puzzle?.custom;
+function paintBoard(live, o = {}) {
+  if (isBig()) bigBoard.setState(live, o);
+  else renderBoard($("board"), G.puzzle.size, live, o);
 }
 
 function solveOptions() {
@@ -214,11 +235,13 @@ function solveOptions() {
   };
 }
 function renderSolve() {
-  if (G.comparing) { renderBoard($("board"), G.puzzle.size, G.start); return; }
-  renderBoard($("board"), G.puzzle.size, G.start, solveOptions());
+  if (G.comparing) { paintBoard(G.start); return; }
+  paintBoard(G.start, solveOptions());
+  if (isBig()) drawMiniOverview();
 }
 // Redraws just one cell (after a tap).
 function renderCell(k) {
+  if (isBig()) { bigBoard.updateCells([k]); drawMiniOverview(); return; }
   const [x, y] = parse(k), n = G.puzzle.size;
   const el = $("board").children[y * n + x];
   if (!el || G.comparing) return renderSolve();
@@ -226,13 +249,11 @@ function renderCell(k) {
 }
 
 // ---------- Minimap: the starting white blocks, following the board's zoom ----------
-const isBig = () => (G?.puzzle?.size || 0) > BIG;
 function renderMini() {
   $("minimap").classList.toggle("big", isBig());
   if (isBig()) {
-    // Giant boards: an overview of the whole board with a frame around what you're looking at.
+    // Custom boards: an overview of the whole board with a frame around what you're looking at.
     $("miniBoard").style.setProperty("--n", 1);
-    $("miniBoard").classList.remove("big");
     $("miniBoard").innerHTML = '<canvas class="mini-canvas"></canvas>';
   } else renderBoard($("miniBoard"), G.puzzle.size, G.start);
   syncMini();
@@ -242,24 +263,10 @@ function syncMini() {
   const f = $("miniViewport").clientWidth / ($("boardViewport").clientWidth || 1);
   $("miniBoard").style.transform = zoom.scale === 1 ? "" : `translate(${zoom.tx * f}px, ${zoom.ty * f}px) scale(${zoom.scale})`;
 }
+let miniBox = null;
 function drawMiniOverview() {
   const cv = $("miniBoard").querySelector("canvas");
-  if (!cv || !G?.puzzle) return;
-  const px = cv.clientWidth, dpr = window.devicePixelRatio || 1, n = G.puzzle.size;
-  if (!px) return;
-  if (cv.width !== Math.round(px * dpr)) { cv.width = cv.height = Math.round(px * dpr); }
-  const ctx = cv.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const css = getComputedStyle(document.documentElement), v = (c) => css.getPropertyValue("--" + c).trim();
-  ctx.fillStyle = v("empty"); ctx.fillRect(0, 0, px, px);
-  const c = px / n, dot = Math.max(1.4, c);
-  ctx.fillStyle = v("live");
-  for (const k of G.start) { const [x, y] = parse(k); ctx.fillRect(x * c, y * c, dot, dot); }
-  if (zoom.scale > 1.05) {
-    const w = $("boardViewport").clientWidth || 1, f = px / (w * zoom.scale);
-    ctx.strokeStyle = v("accent"); ctx.lineWidth = 1.5;
-    ctx.strokeRect(-zoom.tx * f + .75, -zoom.ty * f + .75, w * f - 1.5, w * f - 1.5);
-  }
+  if (cv && G?.puzzle) miniBox = bigBoard.overview(cv);
 }
 // Press and hold the minimap to show the starting board on the big board too.
 (() => {
@@ -287,13 +294,14 @@ function drawMiniOverview() {
   mm.addEventListener("click", (e) => {
     if (Date.now() - downAt >= 300) return;
     if (!isBig()) { toast("This is how the board started. Hold it to compare on the big board."); return; }
-    // Giant board: jump to the spot you tapped.
+    // Custom board: jump to the spot you tapped.
+    if (!miniBox) return;
     const r = $("miniViewport").getBoundingClientRect();
-    const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
-    const w = $("boardViewport").clientWidth;
+    const fx = (e.clientX - r.left - miniBox.bx) / miniBox.bw, fy = (e.clientY - r.top - miniBox.by) / miniBox.bh;
+    const vp = $("boardViewport"), c0 = baseCell(), p = G.puzzle;
     zoom.scale = Math.max(zoom.scale, comfyZoom());
-    zoom.tx = w / 2 - fx * w * zoom.scale;
-    zoom.ty = w / 2 - fy * w * zoom.scale;
+    zoom.tx = vp.clientWidth / 2 - fx * p.w * c0 * zoom.scale;
+    zoom.ty = vp.clientHeight / 2 - fy * p.h * c0 * zoom.scale;
     applyZoom(true);
   });
   mm.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -443,13 +451,16 @@ function cancelTarget() {
 }
 
 function applyTarget(k) {
-  const a = abilityById(G.target.id), n = G.puzzle.size;
+  const a = abilityById(G.target.id), { w, h } = G.puzzle;
   const [x, y] = parse(k);
   let cells = [];
   if (a.id === "peek") cells = [k];
   if (a.id === "paintball") for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) cells.push(key(x + dx, y + dy));
-  if (a.id === "rocket") for (let i = 0; i < n; i++) cells.push(G.target.orient === "row" ? key(i, y) : key(x, i));
-  cells = cells.filter((c) => { const [cx, cy] = parse(c); return cx >= 0 && cy >= 0 && cx < n && cy < n && !G.locked.has(c); });
+  if (a.id === "rocket") {
+    if (G.target.orient === "row") for (let i = 0; i < w; i++) cells.push(key(i, y));
+    else for (let i = 0; i < h; i++) cells.push(key(x, i));
+  }
+  cells = cells.filter((c) => { const [cx, cy] = parse(c); return cx >= 0 && cy >= 0 && cx < w && cy < h && !G.locked.has(c); });
   if (!cells.length) { toast("Those cells are already revealed"); return; }
   charge(a);
   for (const c of cells) {
@@ -480,6 +491,9 @@ function startPuzzle(puzzle) {
   $("targetBanner").hidden = true;
   $("board").classList.remove("locked");
   G.comparing = false;
+  $("board").hidden = isBig();
+  $("bigBoard").hidden = !isBig();
+  if (isBig()) bigBoard.setBoard(puzzle.w, puzzle.h);
   resetZoom();
   renderSolve();
   renderMini();
@@ -491,31 +505,31 @@ function startPuzzle(puzzle) {
 }
 
 // ---------- Board zoom: pinch / wheel to zoom, drag to move ----------
-const zoom = { scale: 1, tx: 0, ty: 0, committed: 1, pointers: new Map(), pinch: null, drag: null, suppressClick: false };
-// Small boards zoom up to 2.5×; a 100×100 board up to 12.5× (about 8 cells across).
-const maxZoom = () => Math.max(2.5, (G?.puzzle?.size || 0) / 8);
-// Zoom where a giant board's cells are comfortable to tap (~40 px).
-const comfyZoom = () => Math.min(maxZoom(), 40 * (G?.puzzle?.size || 1) / ($("boardViewport").clientWidth || 1));
+const zoom = { scale: 1, tx: 0, ty: 0, pointers: new Map(), pinch: null, drag: null, suppressClick: false };
+// Cell size in px with the whole board in view (custom boards).
+const baseCell = () => {
+  const vp = $("boardViewport"), p = G?.puzzle;
+  return p ? Math.min(vp.clientWidth / p.w, vp.clientHeight / p.h) : 1;
+};
+// Small boards zoom up to 2.5×; custom boards until a cell is about 56 px wide.
+const maxZoom = () => isBig() ? Math.max(2.5, 56 / baseCell()) : 2.5;
+// Zoom where a custom board's cells are comfortable to tap (~40 px).
+const comfyZoom = () => Math.min(maxZoom(), 40 / baseCell());
 
-// commit: lay the board out at the new size (sharp) instead of stretching it.
-// Only giant boards need this; small ones just scale.
-function applyZoom(commit = false) {
+function applyZoom() {
   const vp = $("boardViewport"), w = vp.clientWidth, h = vp.clientHeight;
   zoom.scale = Math.min(maxZoom(), Math.max(1, zoom.scale));
-  // keep the board covering the viewport: no empty space at the edges
-  zoom.tx = Math.min(0, Math.max(w - w * zoom.scale, zoom.tx));
-  zoom.ty = Math.min(0, Math.max(h - h * zoom.scale, zoom.ty));
-  const b = $("board");
   if (isBig()) {
-    if (commit || zoom.scale === 1) zoom.committed = zoom.scale;
-    const bw = w * zoom.committed, rel = zoom.scale / zoom.committed;
-    b.style.width = `${bw}px`;
-    b.style.setProperty("--bw", `${bw}px`);
-    b.style.transform = `translate(${zoom.tx}px, ${zoom.ty}px)` + (Math.abs(rel - 1) > 1e-3 ? ` scale(${rel})` : "");
+    // Canvas board: centred while it fits, otherwise no empty space at the edges.
+    const c0 = baseCell(), bw = G.puzzle.w * c0 * zoom.scale, bh = G.puzzle.h * c0 * zoom.scale;
+    zoom.tx = bw <= w ? (w - bw) / 2 : Math.min(0, Math.max(w - bw, zoom.tx));
+    zoom.ty = bh <= h ? (h - bh) / 2 : Math.min(0, Math.max(h - bh, zoom.ty));
+    bigBoard.draw({ c0, scale: zoom.scale, tx: zoom.tx, ty: zoom.ty });
   } else {
-    zoom.committed = 1;
-    b.style.width = "";
-    b.style.transform = zoom.scale === 1 ? "" : `translate(${zoom.tx}px, ${zoom.ty}px) scale(${zoom.scale})`;
+    // keep the board covering the viewport: no empty space at the edges
+    zoom.tx = Math.min(0, Math.max(w - w * zoom.scale, zoom.tx));
+    zoom.ty = Math.min(0, Math.max(h - h * zoom.scale, zoom.ty));
+    $("board").style.transform = zoom.scale === 1 ? "" : `translate(${zoom.tx}px, ${zoom.ty}px) scale(${zoom.scale})`;
   }
   $("zoomReset").hidden = zoom.scale < 1.05;
   vp.classList.toggle("zoomed", zoom.scale > 1.05);
@@ -524,7 +538,7 @@ function applyZoom(commit = false) {
 function resetZoom() {
   Object.assign(zoom, { scale: 1, tx: 0, ty: 0, pinch: null, drag: null });
   zoom.pointers.clear();
-  applyZoom(true);
+  applyZoom();
 }
 // Zoom to `scale`, keeping the board point under (px, py) in place.
 function zoomAt(scale, px, py, from = zoom) {
@@ -535,7 +549,6 @@ function zoomAt(scale, px, py, from = zoom) {
   applyZoom();
 }
 
-let wheelTimer;
 (() => {
   const vp = $("boardViewport");
   const pos = (e) => { const r = vp.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
@@ -574,8 +587,7 @@ let wheelTimer;
     if (zoom.pointers.size < 2) zoom.pinch = null;
     if (zoom.pointers.size === 0) {
       zoom.drag = null;
-      if (zoom.scale < 1.05 && zoom.tx !== 0) resetZoom();
-      else if (isBig() && zoom.committed !== zoom.scale) applyZoom(true);
+      if (zoom.scale < 1.05 && zoom.scale !== 1) resetZoom();
     }
   };
   vp.addEventListener("pointerup", end);
@@ -585,12 +597,10 @@ let wheelTimer;
     const p = pos(e);
     zoomAt(zoom.scale * Math.exp(-e.deltaY * 0.004), p.x, p.y);
     hideZoomTip(true);
-    clearTimeout(wheelTimer);
-    if (isBig()) wheelTimer = setTimeout(() => applyZoom(true), 160);
   }, { passive: false });
   $("zoomReset").addEventListener("click", (e) => { e.stopPropagation(); resetZoom(); });
   $("zoomTipOk").addEventListener("click", (e) => { e.stopPropagation(); hideZoomTip(true); });
-  window.addEventListener("resize", () => applyZoom(true));
+  window.addEventListener("resize", () => { if (G?.puzzle) applyZoom(); });
 })();
 
 // One-time hint the first time a big board (8×8 and up) appears.
@@ -610,7 +620,7 @@ function hintFor() {
   if (G.mode === "endless" && G.endless.steps === 0)
     return "Your answer becomes the next board. The edge is a wall: nothing exists outside it.";
   if (isBig() && (G.mode === "shared" || (S.diffStats[G.diff]?.solved || 0) < 2))
-    return "8–11 patterns are hidden on this board, plus a few that never change. Tap anywhere to zoom in, pinch out to see it all. The minimap shows everything: tap it to jump there.";
+    return "One big puzzle: the patterns overlap and run into each other. Tap anywhere to zoom in, pinch out to see it all. The minimap shows everything: tap it to jump there.";
   if (G.mode === "shared") return "A friend sent you this puzzle. Solve it, then watch where it goes!";
   if (G.mode === "daily" || (G.mode === "play" && (S.diffStats[G.diff]?.solved || 0) < 2))
     return 'Live cells survive unless you tap them: once for <i class="sw die"></i> dies, twice for <i class="sw survive"></i> survives (optional). Tap empty cells that will be born <i class="sw born"></i>. Each wrong Check costs a heart.';
@@ -631,7 +641,7 @@ function updateBar() {
   } else if (G.mode === "play" || G.mode === "shared") {
     const d = difficulty(G.diff);
     $("gameTitle").textContent = G.mode === "shared" ? `Friend's puzzle · ${d.name}` : d.name;
-    $("gameSub").textContent = `${p.size}×${p.size} board · ${p.frames[0].length} blocks`;
+    $("gameSub").textContent = `${p.w}×${p.h} board · ${p.frames[0].length.toLocaleString()} blocks`;
     $("gameStatus").innerHTML = "";
   } else if (G.mode === "endless") {
     $("gameTitle").textContent = "Endless";
@@ -654,16 +664,22 @@ function updateBar() {
 $("board").addEventListener("click", (e) => {
   if (zoom.suppressClick) { zoom.suppressClick = false; return; }
   const c = e.target.closest(".cell");
-  if (!c || !G) return;
-  const k = c.dataset.k;
-  // Giant board seen from far away: the first tap zooms in on that spot.
-  if (isBig() && (["solve", "target"].includes(G.phase) || G.exploring) && zoom.scale < comfyZoom() * 0.6) {
+  if (c && G) tapCell(c.dataset.k);
+});
+$("bigBoard").addEventListener("click", (e) => {
+  if (zoom.suppressClick) { zoom.suppressClick = false; return; }
+  if (!G?.puzzle || !isBig()) return;
+  // Seen from far away: the first tap zooms in on that spot.
+  if ((["solve", "target"].includes(G.phase) || G.exploring) && zoom.scale < comfyZoom() * 0.6) {
     const r = $("boardViewport").getBoundingClientRect();
     zoomAt(comfyZoom(), e.clientX - r.left, e.clientY - r.top);
-    applyZoom(true);
     hideZoomTip(true);
     return;
   }
+  const k = bigBoard.cellAt(e.clientX, e.clientY);
+  if (k) tapCell(k);
+});
+function tapCell(k) {
   if (G.phase === "done" && G.exploring) { toast(explain(k, G.start, G.marks.get(k)), 4200); return; }
   if (G.phase === "target") { applyTarget(k); return; }
   if (G.phase !== "solve") return;
@@ -678,7 +694,7 @@ $("board").addEventListener("click", (e) => {
   G.flags.delete(k);
   buzz(5);
   renderCell(k);
-});
+}
 
 $("clearBtn").onclick = () => {
   if (G?.phase !== "solve") return;
@@ -700,7 +716,8 @@ async function check() {
   // A wrong Check: flag the wrong marks (missed births only as a count) and take a heart.
   const wrong = [], missed = [];
   for (const [k, v] of res.cells) (v === "wrong" ? wrong : v === "missed" ? missed : []).push(k);
-  G.attempts.push({
+  // Custom boards keep only the counts: a copy of a million-cell board per check is too much to save.
+  G.attempts.push(isBig() ? { wrong: wrong.length, missed: missed.length } : {
     label: G.mode === "endless" ? `Step ${G.endless.steps + 1}` : "",
     start: [...G.start], size: p.size, marks: [...G.marks], wrong, missed,
   });
@@ -807,9 +824,10 @@ const endSim = createSim($("endSim"), $("endSimCaption"));
 function revealAnswer() {
   const p = G.puzzle;
   const last = grade(p, G.marks);
-  renderBoard($("board"), p.size, new Set(p.frames[1]), {
-    outcome: G.truth, results: last.cells, flip: changedCells(G.start, new Set(p.frames[1])),
+  paintBoard(new Set(p.frames[1]), {
+    outcome: G.truth, results: last.cells, flip: isBig() ? null : changedCells(G.start, new Set(p.frames[1])),
   });
+  if (isBig()) drawMiniOverview();
   $("board").classList.add("locked");
   $("controls").hidden = true;
   $("abilities").hidden = true;
@@ -845,13 +863,13 @@ function finish(win) {
     store.recordDifficulty(S, G.diff, stars);
     S.totalStars += stars;
     if (win) {
-      lines.push([`Solved ${difficulty(G.diff).name}`, PLAY_COINS[G.diff]]);
-      if (stars === 3) lines.push(["Perfect bonus", Math.round(PLAY_COINS[G.diff] / 2)]);
+      lines.push([`Solved ${G.diff === "custom" ? `${G.puzzle.w}×${G.puzzle.h}` : difficulty(G.diff).name}`, playCoins()]);
+      if (stars === 3) lines.push(["Perfect bonus", Math.round(playCoins() / 2)]);
       if (stars === 3 && S.perfectStreak >= 3) lines.push([`${S.perfectStreak} perfect in a row`, 5]);
     }
     buttons = G.mode === "shared"
-      ? [["Home", goHomeNow, false, "back"], [`More ${difficulty(G.diff).name}`, () => playDifficulty(G.diff), true, "next"]]
-      : [["Home", goHomeNow, false, "back"], ["Next puzzle", () => playDifficulty(G.diff), true, "next"]];
+      ? [["Home", goHomeNow, false, "back"], [`More ${difficulty(G.diff).name}`, () => playDifficulty(G.diff, true), true, "next"]]
+      : [["Home", goHomeNow, false, "back"], ["Next puzzle", () => playDifficulty(G.diff, true, G.dims), true, "next"]];
   }
 
   if (G.mode === "daily") {
@@ -861,6 +879,7 @@ function finish(win) {
       lines.push(["Daily puzzle", 20]);
       if (!G.continues) lines.push([plural(G.hearts, "heart") + " left", 10 * G.hearts]);
     }
+    queueMicrotask(() => scheduleReminders(S, store.today()));
     store.recordDaily(S, G.date, {
       stars, win, checks: G.attempts.length + (win ? 1 : 0), firstMarks: G.attempts[0]?.marks || [...G.marks],
       attempts: G.attempts, used: G.used, finalMarks: [...G.marks], continues: G.continues,
@@ -891,13 +910,14 @@ function openEnd({ stars, title, text = "", lines = [], preview, buttons }) {
     + `<div class="total"><span>${earned ? "Coins earned" : "No coins this time"}</span><span>${earned ? "+" + coinsHTML(earned) : ""}</span></div>`
     + `<div class="balance"><span>Balance</span><span>${coinsHTML(S.coins)}</span></div>`;
 
-  G.preview = preview;
+  // A huge custom board would make the replay crawl: skip it there.
+  G.preview = preview && G.puzzle.frames[1].length <= 6000;
   $("endMistakes").hidden = G.attempts.length === 0;
   $("endChallenge").hidden = !["play", "shared"].includes(G.mode);
   $("endMistakes").onclick = () => toggleReview(!G.reviewing);
   toggleReview(false, true);
   if (isBig()) {
-    // A 100×100 board is too small to review inside the popup: look at it on the real board instead.
+    // A custom board is too big to review inside the popup: look at it on the real board instead.
     $("endMistakes").hidden = false;
     $("endMistakesLabel").textContent = "Look around the board";
     $("endMistakes").onclick = exploreBoard;
@@ -914,7 +934,7 @@ function openEnd({ stars, title, text = "", lines = [], preview, buttons }) {
   }
   $("endModal").hidden = false;
   $("endModal").firstElementChild.scrollTop = 0;
-  if (preview) requestAnimationFrame(() => { if (G === game && !G.reviewing) endSim.play(new Set(G.puzzle.frames[1]), G.puzzle.size); });
+  if (preview) requestAnimationFrame(() => { if (G === game && !G.reviewing) endSim.play(new Set(G.puzzle.frames[1]), G.puzzle.w, G.puzzle.h); });
 }
 
 function toggleReview(on, quiet = false) {
@@ -923,7 +943,7 @@ function toggleReview(on, quiet = false) {
   $("endPreview").hidden = on || !G.preview;
   $("endMistakesLabel").textContent = on ? (G.preview ? "Back to the replay" : "Hide mistakes") : `Check mistakes (${plural(G.attempts.length, "wrong check")})`;
   if (on) { endSim.stop(); showAttempt(0); }
-  else if (G.preview && !quiet) endSim.play(new Set(G.puzzle.frames[1]), G.puzzle.size);
+  else if (G.preview && !quiet) endSim.play(new Set(G.puzzle.frames[1]), G.puzzle.w, G.puzzle.h);
 }
 
 const MARK_WORD = { survive: "survives", die: "dies", born: "born" };
@@ -962,7 +982,7 @@ function showAttempt(i) {
 }
 $("endReplay").onclick = () => endSim.replay();
 
-// Giant boards: close the popup and pan around the answer; tap a cell to see why.
+// Custom boards: close the popup and pan around the answer; tap a cell to see why.
 function exploreBoard() {
   endSim.stop();
   G.exploring = true;
@@ -975,7 +995,7 @@ $("showResults").onclick = () => {
   $("board").classList.add("locked");
   $("doneBar").hidden = true;
   $("endModal").hidden = false;
-  if (G.preview && !G.reviewing) endSim.play(new Set(G.puzzle.frames[1]), G.puzzle.size);
+  if (G.preview && !G.reviewing) endSim.play(new Set(G.puzzle.frames[1]), G.puzzle.w, G.puzzle.h);
 };
 
 // Replay speed: 0.5× / 1× / 2× / 3×, remembered between games.
@@ -993,7 +1013,7 @@ $("revNext").onclick = () => showAttempt(Math.min(G.attempts.length - 1, G.revie
 // ---------- Play: tutorial, then pick a difficulty ----------
 function startPlay() {
   if (!S.tutorialDone) return playTutorial(0);
-  if (S.inProgress && DIFFICULTIES.some((d) => d.id === S.inProgress.diff)) return showResume();
+  if (hasSave()) return showResume();
   go("difficulty");
 }
 
@@ -1002,7 +1022,7 @@ function saveProgress() {
   if (!G?.puzzle || !G.seed || !["play", "shared"].includes(G.mode)) return;
   if (!["solve", "target", "out"].includes(G.phase)) return;
   S.inProgress = {
-    mode: G.mode, diff: G.diff, seed: G.seed,
+    mode: G.mode, diff: G.diff, seed: G.seed, dims: G.dims || null,
     marks: [...G.marks], flags: [...G.flags], locked: [...G.locked], scan: !!G.scan,
     hearts: G.hearts, continues: G.continues, attempts: G.attempts, used: G.used, shield: !!G.shield,
   };
@@ -1011,13 +1031,19 @@ function saveProgress() {
 document.addEventListener("visibilitychange", () => { if (document.hidden) saveProgress(); });
 window.addEventListener("pagehide", saveProgress);
 
+const sizeLabel = (diffId, dims) => {
+  const c = puzzleConfig(diffId, dims);
+  return `${c.w || c.size}×${c.h || c.size}`;
+};
+const hasSave = () => S.inProgress && DIFFICULTIES.some((d) => d.id === S.inProgress.diff);
+
 // next: the difficulty the player just picked (from the difficulty page), if any.
 let resumeNext = null, resumeDeclined = false;
 function showResume(next = null) {
   resumeNext = next;
   const sv = S.inProgress, d = difficulty(sv.diff);
   const marked = sv.marks.length;
-  $("resumeText").innerHTML = `${sv.mode === "shared" ? "Friend's puzzle · " : ""}<b>${d.name}</b> · ${d.size}×${d.size} board<br>`
+  $("resumeText").innerHTML = `${sv.mode === "shared" ? "Friend's puzzle · " : ""}<b>${d.name}</b> · ${sizeLabel(sv.diff, sv.dims)} board<br>`
     + `${plural(marked, "cell")} marked · ${plural(Math.max(0, sv.hearts), "heart")} left`;
   $("resumeNew").textContent = resumeNext ? `New ${difficulty(resumeNext).name} puzzle` : "New puzzle";
   $("resumeModal").hidden = false;
@@ -1029,32 +1055,66 @@ $("resumeNew").onclick = () => {
   else { resumeDeclined = true; go("difficulty"); }      // already answered: don't ask again on the next tap
 };
 
-function resumePuzzle() {
+async function resumePuzzle() {
   const sv = S.inProgress;
   if (!sv) return;
-  withLoader(difficulty(sv.diff), () => {
-    const p = makePuzzle(sv.seed, difficulty(sv.diff));
-    newGame(sv.mode, {
-      diff: sv.diff, seed: sv.seed, hearts: sv.hearts, continues: sv.continues,
-      attempts: sv.attempts || [], used: sv.used || [], shield: !!sv.shield,
-    });
-    go("game");
-    startPuzzle(p);
-    G.marks = new Map(sv.marks);
-    G.flags = new Set(sv.flags);
-    G.locked = new Set(sv.locked);
-    G.scan = !!sv.scan;
-    renderSolve();
-    renderAbilities();
-    updateBar();
-    if (G.hearts <= 0) { G.phase = "out"; renderAbilities(); showContinue(); }
+  const p = await loadPuzzle(sv.seed, sv.diff, sv.dims);
+  if (!p) return;
+  newGame(sv.mode, {
+    diff: sv.diff, seed: sv.seed, dims: sv.dims || null, hearts: sv.hearts, continues: sv.continues,
+    attempts: sv.attempts || [], used: sv.used || [], shield: !!sv.shield,
+  });
+  go("game");
+  startPuzzle(p);
+  G.marks = new Map(sv.marks);
+  G.flags = new Set(sv.flags);
+  G.locked = new Set(sv.locked);
+  G.scan = !!sv.scan;
+  renderSolve();
+  renderAbilities();
+  updateBar();
+  if (G.hearts <= 0) { G.phase = "out"; renderAbilities(); showContinue(); }
+}
+
+// ---------- Building puzzles ----------
+// Normal puzzles take milliseconds. Custom boards are built in a background worker
+// (up to a few seconds for 1000×1000) while the loader shows how far along it is.
+let genWorker = null, genId = 0;
+function buildInWorker(seed, diffId, dims, onProgress) {
+  return new Promise((resolve, reject) => {
+    try { genWorker ||= new Worker(new URL("./gen-worker.js", import.meta.url), { type: "module" }); }
+    catch (e) { reject(e); return; }
+    const id = ++genId;
+    const onMsg = (e) => {
+      if (e.data.id !== id) return;
+      if (e.data.progress !== undefined) { onProgress(e.data.progress); return; }
+      genWorker.removeEventListener("message", onMsg);
+      genWorker.removeEventListener("error", onErr);
+      e.data.puzzle ? resolve(e.data.puzzle) : reject(new Error(e.data.error));
+    };
+    const onErr = (e) => { genWorker.removeEventListener("message", onMsg); genWorker.removeEventListener("error", onErr); genWorker = null; reject(e); };
+    genWorker.addEventListener("message", onMsg);
+    genWorker.addEventListener("error", onErr);
+    genWorker.postMessage({ id, seed, diffId, dims });
   });
 }
-// Giant boards take a moment to build: show the loader first.
-function withLoader(d, fn) {
-  if (!d.giant) return fn();
-  navBusy(6000);
-  setTimeout(fn, 40);
+// Resolves to the puzzle, or null if the player left (back button) while it was building.
+let loadToken = 0;
+async function loadPuzzle(seed, diffId, dims) {
+  const cfg = puzzleConfig(diffId, dims);
+  if (!cfg.custom) return makePuzzle(seed, cfg);
+  const token = ++loadToken;
+  navBusy(600000);
+  const text = $("loaderText");
+  const big = cfg.w * cfg.h >= 40000;
+  text.textContent = big ? "Building the board…" : "";
+  const progress = (f) => { if (big) text.textContent = `Building the board… ${Math.round(f * 100)}%`; };
+  let p;
+  try { p = await buildInWorker(seed, diffId, dims, progress); }
+  catch (_) { await wait(30); p = makePuzzle(seed, cfg); }          // no worker support: build here
+  text.textContent = "";
+  navDone();
+  return token === loadToken ? p : null;
 }
 $("playBtn").onclick = startPlay;
 
@@ -1094,7 +1154,7 @@ function renderDifficulties() {
     list.innerHTML = DIFFICULTIES.map((d, i) => `
       <button class="diff" data-id="${d.id}" style="--tint: var(--${TINTS[i]})">
         <span class="diff-badge"><span>${DOTS[i].map((on) => `<i${on ? ' class="on"' : ""}></i>`).join("")}</span></span>
-        <span class="diff-text"><b>${d.name}</b><small>${d.size}×${d.size} board · ${d.giant ? "8–11 hidden patterns" : `${d.live[0]}–${d.live[1]} blocks`}</small></span>
+        <span class="diff-text"><b>${d.name}</b><small>${d.custom ? `Any size up to ${CUSTOM_MAX}×${CUSTOM_MAX} · one big puzzle` : `${d.size}×${d.size} board · ${d.live[0]}–${d.live[1]} blocks`}</small></span>
         <span class="diff-stats"></span>
         <span class="diff-meter">${DIFFICULTIES.map((_, j) => `<i${j <= i ? ' class="on"' : ""}></i>`).join("")}</span>
       </button>`).join("");
@@ -1109,16 +1169,22 @@ function renderDifficulties() {
 
 // Recent shapes per difficulty, so puzzles don't repeat.
 const recent = {};
-function playDifficulty(id, fresh = false) {
+// dims: { w, h } for Custom; without it, Custom opens the size picker first.
+async function playDifficulty(id, fresh = false, dims = null) {
   // Picking a difficulty with an unfinished puzzle waiting: ask first.
-  if (!fresh && !resumeDeclined && current === "difficulty" && S.inProgress && DIFFICULTIES.some((d) => d.id === S.inProgress.diff)) return showResume(id);
+  if (!fresh && !resumeDeclined && current === "difficulty" && hasSave()) return showResume(id);
   resumeDeclined = false;
+  if (difficulty(id).custom && !dims) return openCustom();
   S.lastDifficulty = id;
   S.inProgress = null;               // a new puzzle replaces the unfinished one
   store.save(S);
-  withLoader(difficulty(id), () => {
+  let seed, p;
+  if (difficulty(id).custom) {
+    seed = newSeed();
+    p = await loadPuzzle(seed, id, dims);
+    if (!p) return;
+  } else {
     const list = (recent[id] ||= []);
-    let seed, p;
     for (let t = 0; t < 12; t++) {
       seed = newSeed();
       p = makePuzzle(seed, difficulty(id));
@@ -1126,11 +1192,50 @@ function playDifficulty(id, fresh = false) {
     }
     list.push(puzzleShape(p));
     if (list.length > 12) list.shift();
-    newGame("play", { diff: id, seed });
-    go("game");
-    startPuzzle(p);
-  });
+  }
+  newGame("play", { diff: id, seed, dims: dims || null });
+  go("game");
+  startPuzzle(p);
 }
+
+// ---------- Custom size picker ----------
+const CUSTOM_PRESETS = [[25, 25], [50, 50], [75, 100], [100, 100], [250, 250], [500, 500], [1000, 1000]];
+function openCustom() {
+  const last = S.customSize || { w: 50, h: 50 };
+  $("customW").value = last.w;
+  $("customH").value = last.h;
+  $("customPresets").innerHTML = CUSTOM_PRESETS.map(([w, h]) => `<button class="chip" data-w="${w}" data-h="${h}">${w}×${h}</button>`).join("");
+  $("customPresets").querySelectorAll("button").forEach((b) => (b.onclick = () => {
+    $("customW").value = b.dataset.w; $("customH").value = b.dataset.h; customInfo();
+  }));
+  customInfo();
+  $("customModal").hidden = false;
+}
+function customDims() { return { w: clampDim($("customW").value), h: clampDim($("customH").value) }; }
+function customInfo() {
+  const { w, h } = customDims(), cells = w * h;
+  const blocks = Math.round(cells * 0.17), changes = Math.round(cells * 0.21);
+  const time = cells <= 900 ? "a few minutes" : cells <= 4000 ? "10–30 minutes" : cells <= 12000 ? "about an hour"
+    : cells <= 70000 ? "several hours" : "days, maybe weeks";
+  $("customInfo").innerHTML = `<b>${w}×${h}</b> · about ${blocks.toLocaleString()} blocks and ${changes.toLocaleString()} changes<br>`
+    + `Takes ${time} · up to ${coinsHTML(Math.max(10, Math.min(3000, Math.round(changes / 3))))} + perfect bonus`;
+  for (const id of ["customW", "customH"]) {
+    const v = +$(id).value;
+    $(id).classList.toggle("bad", !(v >= CUSTOM_MIN && v <= CUSTOM_MAX));
+  }
+}
+for (const id of ["customW", "customH"]) {
+  $(id).addEventListener("input", customInfo);
+  $(id).addEventListener("blur", () => { $(id).value = clampDim($(id).value); customInfo(); });
+}
+$("customGo").onclick = () => {
+  const dims = customDims();
+  S.customSize = dims;
+  store.save(S);
+  $("customModal").hidden = true;
+  playDifficulty("custom", true, dims);
+};
+$("customClose").onclick = () => { $("customModal").hidden = true; };
 
 // ---------- Endless: your answer becomes the next puzzle ----------
 const signature = (cells) => [...cells].sort().join(";");
@@ -1193,9 +1298,10 @@ function endEndless() {
 }
 
 // ---------- Daily ----------
-function playDaily() {
+function playDaily(skipRepair = false) {
   stopRush();
   const date = store.today();
+  if (!skipRepair && store.repairableStreak(S, date)) return showRepair(true);
   const saved = S.daily.results[date];
   newGame("daily", { date });
   go("game");
@@ -1220,7 +1326,61 @@ const hoursLeft = () => {
   const m = Math.ceil((t - Date.now()) / 60000);
   return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
 };
-$("dailyBtn").onclick = playDaily;
+$("dailyBtn").onclick = () => playDaily();
+
+// ---------- Missed a day: repair the streak (free once a month, then coins) ----------
+let repairThenDaily = false;
+function showRepair(thenDaily = false) {
+  const d = store.today(), broken = store.repairableStreak(S, d);
+  if (!broken) return thenDaily ? playDaily(true) : undefined;
+  repairThenDaily = thenDaily;
+  const free = store.freeRepairLeft(S, d);
+  $("repairTitle").textContent = `Save your ${broken}-day streak?`;
+  $("repairText").innerHTML = `You missed yesterday's daily puzzle. ${free
+    ? "You get <b>one free repair every month</b>, and this month's is still unused."
+    : `This month's free repair is used up. Repairing costs ${coinsHTML(store.REPAIR_COST)}.`}`;
+  $("repairGo").innerHTML = free ? `${icon("flame")}Repair for free` : S.coins >= store.REPAIR_COST
+    ? `${icon("flame")}Repair for ${coinsHTML(store.REPAIR_COST)}` : `${icon("bag")}Get coins (need ${coinsHTML(store.REPAIR_COST)})`;
+  $("repairSkip").textContent = thenDaily ? "Let it go and play" : "Not now";
+  $("repairModal").hidden = false;
+}
+$("repairGo").onclick = () => {
+  const d = store.today(), free = store.freeRepairLeft(S, d);
+  if (!free && S.coins < store.REPAIR_COST) { $("repairModal").hidden = true; openShop(); return; }
+  if (!free && !spend(store.REPAIR_COST)) return;
+  store.repairStreak(S, d, free);
+  store.save(S);
+  $("repairModal").hidden = true;
+  toast(`${icon("flame")} Streak saved: ${store.currentDailyStreak(S, d)} days`, 2200);
+  scheduleReminders(S, d);
+  refresh();
+  if (repairThenDaily) playDaily(true);
+};
+$("repairSkip").onclick = () => {
+  $("repairModal").hidden = true;
+  if (repairThenDaily) playDaily(true);
+};
+$("repairCard").onclick = () => showRepair(false);
+
+// ---------- Streak reminder (Android app): asked once, can be switched in Themes ----------
+async function setReminders(on) {
+  if (on && !(await askReminderPermission())) {
+    on = false;
+    toast("Notifications are turned off for Color Life in your phone's settings.", 3000);
+  }
+  S.reminders = on;
+  store.save(S);
+  scheduleReminders(S, store.today());
+  renderReminderSetting();
+}
+function renderReminderSetting() {
+  $("reminderSetting").hidden = !canRemind();
+  $("reminderSwitch").classList.toggle("on", !!S.reminders);
+  $("reminderSub").textContent = S.reminders ? "At 7 pm, only if you haven't played the daily yet" : "Off";
+}
+$("reminderToggle").onclick = () => setReminders(!S.reminders);
+$("remindYes").onclick = () => { $("remindModal").hidden = true; setReminders(true); };
+$("remindNo").onclick = () => { $("remindModal").hidden = true; S.reminders = false; store.save(S); renderReminderSetting(); };
 
 // Wordle-style result, cropped to the cells that mattered:
 // green = right on the first check, yellow = fixed on a later check, red = never right.
@@ -1434,6 +1594,7 @@ function setTheme(id) {
 }
 
 function renderThemes() {
+  renderReminderSetting();
   $("appearance").innerHTML = APPEARANCES.map((a) =>
     `<button class="${S.theme === a.id ? "on" : ""}" data-id="${a.id}">${icon(a.icon)}<span>${a.name}</span></button>`).join("");
   $("appearance").querySelectorAll("button").forEach((b) => (b.onclick = () => setTheme(b.dataset.id)));
@@ -1607,9 +1768,10 @@ function playIntroDemo(kind) {
 // points at a website, and the code works the same in the app and on the web.
 async function sharePuzzle() {
   const d = difficulty(G.diff), stars = G.lastStars;
-  const code = puzzleCode(G.diff, G.seed);
+  const code = puzzleCode(G.diff, G.seed, G.dims);
   const brag = G.phase === "done" && stars ? ` I got ${stars}/3 hearts.` : "";
-  const text = `Can you solve this ${d.name} Color Life puzzle?${brag}\nPuzzle code: ${code}\nIn Color Life, go to Play → Enter a friend's puzzle code.`;
+  const name = d.custom ? `${G.dims.w}×${G.dims.h}` : d.name;
+  const text = `Can you solve this ${name} Color Life puzzle?${brag}\nPuzzle code: ${code}\nIn Color Life, go to Play → Enter a friend's puzzle code.`;
   const native = window.Capacitor?.Plugins?.Share;
   try {
     if (native) { await native.share({ title: "Color Life puzzle", text, dialogTitle: "Challenge a friend" }); return; }
@@ -1621,15 +1783,15 @@ async function sharePuzzle() {
 }
 $("endChallenge").onclick = sharePuzzle;
 
-function playShared({ diffId, seed }) {
+async function playShared({ diffId, seed, dims = null }) {
   leaveScreen();
-  withLoader(difficulty(diffId), () => {
-    S.inProgress = null;
-    store.save(S);
-    newGame("shared", { diff: diffId, seed });
-    go("game");
-    startPuzzle(makePuzzle(seed, difficulty(diffId)));
-  });
+  const p = await loadPuzzle(seed, diffId, dims);
+  if (!p) return;
+  S.inProgress = null;
+  store.save(S);
+  newGame("shared", { diff: diffId, seed, dims });
+  go("game");
+  startPuzzle(p);
 }
 
 $("openCodeBtn").onclick = () => {
@@ -1652,7 +1814,7 @@ $("codeClose").onclick = () => { $("codeModal").hidden = true; };
 // ---------- Leaderboard ----------
 // Stars per difficulty, plus an Overall score where harder stars are worth more,
 // so farming Very easy doesn't win. Other players are placeholders for the playtest.
-const WEIGHTS = { "very-easy": 1, easy: 2, medium: 3, hard: 5, "very-hard": 8, extreme: 12, giant: 30 };
+const WEIGHTS = { "very-easy": 1, easy: 2, medium: 3, hard: 5, "very-hard": 8, extreme: 12, custom: 20 };
 let leaderTab = "overall";
 const FAKE_NAMES = ["Mira", "glider_fan", "Toma", "pixelpond", "Nino", "Ava R.", "blinker", "Luka", "sunny_side", "Kai", "Elene", "R. Okafor",
   "midnightowl", "Leo", "June", "toad42", "Ida", "beehive", "Theo", "Zuri", "Pavel", "cellmate", "Noor", "Ilia", "oscillator",
@@ -1705,6 +1867,8 @@ if (NATIVE) {
 }
 show("home");
 if (!S.seenIntro) showIntro(0);
+scheduleReminders(S, store.today());
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { scheduleReminders(S, store.today()); if (current === "home") refreshHome(); } });
 
 // Offline support for the installable web app (not needed inside the Android app).
 if ("serviceWorker" in navigator && !window.Capacitor && location.protocol === "https:") {

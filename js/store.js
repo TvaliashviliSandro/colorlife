@@ -19,7 +19,9 @@ const defaults = () => ({
   coins: 0, totalStars: 0,
   lives: MAX_LIVES, livesAt: Date.now(),
   perfectStreak: 0, bestPerfect: 0,
-  daily: { last: null, streak: 0, best: 0, results: {} },
+  daily: { last: null, streak: 0, best: 0, results: {}, freeRepair: null, repaired: [] },
+  customSize: null,          // last Custom board size { w, h }
+  reminders: null,           // daily streak reminder: true / false / null (not asked yet)
   rushBest: 0,
   themes: [], theme: "system",
   seenRules: false,
@@ -103,6 +105,25 @@ export function recordDaily(s, date, result) {
 // Streak shown on the home screen: 0 if yesterday's daily was missed.
 export function currentDailyStreak(s, today) {
   return s.daily.last === today || s.daily.last === shiftDate(today, -1) ? s.daily.streak : 0;
+}
+
+// ---------- Streak repair ----------
+// Missed exactly one day? The streak can be repaired: free once a calendar month,
+// otherwise for coins. Repairing counts the missed day as kept (the streak number
+// stays the same), so today's daily continues it.
+export const REPAIR_COST = 100;
+export function repairableStreak(s, today) {
+  if (s.daily.streak < 1 || s.daily.results[today]) return 0;
+  return s.daily.last === shiftDate(today, -2) ? s.daily.streak : 0;
+}
+export const freeRepairLeft = (s, today) => s.daily.freeRepair !== today.slice(0, 7);
+export function repairStreak(s, today, free) {
+  if (!repairableStreak(s, today)) return false;
+  const missed = shiftDate(today, -1);
+  s.daily.last = missed;
+  s.daily.repaired = [...(s.daily.repaired || []), missed].slice(-50);
+  if (free) s.daily.freeRepair = today.slice(0, 7);
+  return true;
 }
 
 // ---------- Dates (local time, YYYY-MM-DD) ----------

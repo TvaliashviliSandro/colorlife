@@ -22,19 +22,20 @@ export function createSim(canvas, caption) {
     run = null;
   }
 
-  // cells: Set of "x,y" on a size×size board. The board starts filling the canvas.
-  function play(cells, size) {
+  // cells: Set of "x,y" on a bw×bh board. The board starts filling the canvas.
+  function play(cells, bw, bh = bw) {
     stop();
-    last = { cells: new Set(cells), size };
+    last = { cells: new Set(cells), bw, bh };
+    const size = Math.max(bw, bh);
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth, h = canvas.clientHeight;
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     run = {
-      start: new Set(cells), live: new Set(cells), born: new Set(), size, w, h,
+      start: new Set(cells), live: new Set(cells), born: new Set(), size, bw, bh, w, h,
       gen: 0, seen: new Map([[signature(cells), 0]]), done: null, settleAt: null,
-      cell: w / size, cx: size / 2, cy: size / 2, // camera: cell size in px, world point at the centre
+      cell: Math.min(w / bw, h / bh), cx: bw / 2, cy: bh / 2, // camera: cell size in px, world point at the centre
       t0: performance.now(), lastStep: 0, colors: colors(),
     };
     caption.textContent = "Watch where it goes…";
@@ -70,7 +71,7 @@ export function createSim(canvas, caption) {
     }
 
     // Camera: zoom out to about 3× the board, then keep everything in view.
-    let minX = 0, minY = 0, maxX = r.size, maxY = r.size;
+    let minX = 0, minY = 0, maxX = r.bw, maxY = r.bh;
     for (const k of r.live) {
       const [x, y] = parse(k);
       if (x < minX) minX = x; if (y < minY) minY = y;
@@ -112,7 +113,7 @@ export function createSim(canvas, caption) {
     ctx.globalAlpha = 0.7;
     ctx.lineWidth = 2;
     ctx.setLineDash([6, 5]);
-    ctx.strokeRect(sx(0), sy(0), r.size * cell, r.size * cell);
+    ctx.strokeRect(sx(0), sy(0), r.bw * cell, r.bh * cell);
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
 
@@ -129,5 +130,5 @@ export function createSim(canvas, caption) {
     }
   }
 
-  return { play, stop, replay: () => last && play(last.cells, last.size), speed: (m) => { stepMs = BASE_STEP_MS / m; } };
+  return { play, stop, replay: () => last && play(last.cells, last.bw, last.bh), speed: (m) => { stepMs = BASE_STEP_MS / m; } };
 }
