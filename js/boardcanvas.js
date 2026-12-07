@@ -4,6 +4,7 @@
 // · Close up: only the visible cells, drawn like the normal board (marks, rings, badges).
 // The camera (scale, tx, ty) belongs to app.js; this file only draws and finds cells.
 import { parse, neighbours } from "./life.js";
+import { markSet, markImage } from "./marks.js";
 
 export function createBoardCanvas(canvas) {
   const ctx = canvas.getContext("2d");
@@ -135,13 +136,16 @@ export function createBoardCanvas(canvas) {
     const cx = sx + s / 2, cy = sy + s / 2, g = s * 0.2;
     const m = o.marks?.get(k);
     ctx.lineCap = "round";
-    if (m) {
-      ctx.strokeStyle = ctx.fillStyle = "rgba(0,0,0,.45)";
-      ctx.lineWidth = Math.max(1.5, s * 0.09);
-      ctx.beginPath();
-      if (m === "die") { ctx.moveTo(cx - g, cy - g); ctx.lineTo(cx + g, cy + g); ctx.moveTo(cx + g, cy - g); ctx.lineTo(cx - g, cy + g); ctx.stroke(); }
-      else if (m === "born") { ctx.moveTo(cx - g, cy); ctx.lineTo(cx + g, cy); ctx.moveTo(cx, cy - g); ctx.lineTo(cx, cy + g); ctx.stroke(); }
-      else { ctx.arc(cx, cy, s * 0.09, 0, Math.PI * 2); ctx.fill(); }
+    if (m) {                                   // the player's chosen symbol set (see marks.js)
+      const set = markSet();
+      if (set.emoji) {
+        ctx.font = `${Math.round(s * 0.5)}px system-ui, sans-serif`;
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(set[m], cx, cy + 1);
+      } else {
+        const img = markImage(m, redraw);
+        if (img) ctx.drawImage(img, cx - s * 0.24, cy - s * 0.24, s * 0.48, s * 0.48);
+      }
     }
     const out = o.outcome?.get(k);
     if (out) ring(sx, sy, s, col[out], Math.max(2, s * 0.08), false);

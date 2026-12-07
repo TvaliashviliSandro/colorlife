@@ -6,6 +6,7 @@ import {
   endlessStart, endlessRound, ENDLESS_SIZE, puzzleCode, readPuzzleCode, newSeed, puzzleConfig, clampDim, CUSTOM_MIN, CUSTOM_MAX,
 } from "./puzzles.js";
 import { createBoardCanvas } from "./boardcanvas.js";
+import { MARK_SETS, markSet, setMarkSet, markHTML } from "./marks.js";
 import { key, parse, neighbours, step } from "./life.js";
 import * as store from "./store.js";
 import { THEMES, APPEARANCES, FREE, applyTheme, previewVars } from "./themes.js";
@@ -30,6 +31,7 @@ const playCoins = () => {
 hydrateIcons();
 const S = store.load();
 applyTheme(S.theme);
+setMarkSet(S.markSet);
 store.save(S);
 
 let G = null;              // the puzzle / run being played
@@ -72,7 +74,7 @@ function earn(n) {
 
 // ---------- Navigation (also makes Android's back button work) ----------
 const SCREENS = ["home", "game", "themes", "playground", "difficulty", "shop", "leaders"];
-const MODALS = ["rules", "lesson", "continueModal", "endModal", "buyModal", "intro", "resumeModal", "codeModal", "customModal", "repairModal", "remindModal"];
+const MODALS = ["rules", "lesson", "continueModal", "endModal", "buyModal", "intro", "resumeModal", "codeModal", "customModal", "repairModal", "remindModal", "setupModal"];
 // Page changes: a transparent layer blocks extra taps for a moment, and a spinner
 // appears if the change takes longer than a blink (e.g. rewinding history on Android).
 let navTimer, navGuard, awaitingPop = false;
@@ -141,7 +143,7 @@ document.querySelectorAll("[data-shop]").forEach((b) => (b.onclick = openShop));
 
 // ---------- Status ----------
 function refreshCoins() {
-  for (const id of ["homeCoins", "diffCoins", "themeCoins", "shopCoins"]) $(id).innerHTML = coinsHTML(S.coins);
+  for (const id of ["homeCoins", "diffCoins", "themeCoins", "shopCoins", "gameCoins"]) $(id).innerHTML = coinsHTML(S.coins);
   if (current === "game" && G) renderAbilities();
 }
 
@@ -190,7 +192,6 @@ const changedCells = (a, b) => {
   return out;
 };
 const BADGE = { ok: "check", wrong: "close", missed: "plus" };
-const MARK_ICON = { survive: "dot", die: "close", born: "plus" };
 
 function cellHTML(k, x, y, live, o, delay) {
       let cls = "cell";
@@ -205,7 +206,7 @@ function cellHTML(k, x, y, live, o, delay) {
       const missedDie = r === "missed" && (o.outcome ? o.outcome.get(k) === "die" : live.has(k));
       if (r === "missed") cls += missedDie ? " missed missed-die" : " missed";
       if (r === "wrong") cls += " is-wrong";
-      let inner = m ? `<span class="glyph">${icon(MARK_ICON[m])}</span>` : "";
+      let inner = m ? `<span class="glyph">${markHTML(m)}</span>` : "";
       if (r) inner += `<span class="badge ${r}${missedDie ? " die" : ""}">${icon(missedDie ? "close" : BADGE[r])}</span>`;
       if (o.locked?.has(k)) inner += `<span class="lock-dot">${icon("lock")}</span>`;
       if (o.counts) inner += `<span class="count${o.countStyle ? " " + o.countStyle : ""}">${neighbours(o.counts, x, y)}</span>`;
@@ -312,9 +313,9 @@ function drawMiniOverview() {
 // ---------- Tutorial lessons (popup before each of the 5 tutorial puzzles) ----------
 // Example grids are 3×3, middle cell = index 4. "on" = live, "" = empty.
 const TAP = {
-  survive: `<span class="tap-demo"><span class="on"></span>${icon("chevron", "tiny")}<span class="on"></span></span><span>Live cells <b>survive by default</b>. Tap twice to mark one green if you like</span>`,
-  die: `<span class="tap-demo"><span class="on"></span>${icon("chevron", "tiny")}<span class="die">✕</span></span><span>Tap a live cell <b>once</b>: it dies</span>`,
-  born: `<span class="tap-demo"><span></span>${icon("chevron", "tiny")}<span class="born">+</span></span><span>Tap an <b>empty</b> cell: it's born</span>`,
+  survive: () => `<span class="tap-demo"><span class="on"></span>${icon("chevron", "tiny")}<span class="on"></span></span><span>Live cells <b>survive by default</b>. Tap twice to mark one green if you like</span>`,
+  die: () => `<span class="tap-demo"><span class="on"></span>${icon("chevron", "tiny")}<span class="die">${markHTML("die")}</span></span><span>Tap a live cell <b>once</b>: it dies</span>`,
+  born: () => `<span class="tap-demo"><span></span>${icon("chevron", "tiny")}<span class="born">${markHTML("born")}</span></span><span>Tap an <b>empty</b> cell: it's born</span>`,
 };
 const LESSONS = [
   { title: "Survive",
@@ -338,7 +339,6 @@ const LESSONS = [
     body: "Use every rule at once. Check each live cell, then look for empty cells with exactly 3 neighbours. A wrong Check flags your mistakes so you can fix them.",
     how: ["survive", "die", "born"] },
 ];
-const GLYPH = { survive: "●", die: "✕", born: "+" };
 
 function lessonExample(L) {
   if (L.rules) {
@@ -348,7 +348,7 @@ function lessonExample(L) {
       <li><i class="sw die"></i><span><b>4+</b> neighbours: dies</span></li>
       <li><i class="sw born"></i><span>empty + <b>exactly 3</b>: born</span></li></ul>`;
   }
-  const grid = (cells) => `<div class="mini big">${cells.map((c) => `<i class="${c}">${GLYPH[c] || ""}</i>`).join("")}</div>`;
+  const grid = (cells) => `<div class="mini big">${cells.map((c) => `<i class="${c}">${["die", "born", "survive"].includes(c) ? markHTML(c) : ""}</i>`).join("")}</div>`;
   const after = L.before.map((c, i) => (i === 4 ? L.result : c ? "ghost" : ""));
   return `<div class="lesson-grids"><div>${grid(L.before)}<small>now</small></div><span class="arrow">${icon("next")}</span><div>${grid(after)}<small>next step</small></div></div>`;
 }
@@ -357,7 +357,7 @@ function showLesson(n) {
   const L = LESSONS[n - 1];
   showPopup({
     step: `Lesson ${n} of ${LESSONS.length}`, title: L.title, example: lessonExample(L),
-    body: L.body, how: L.how.map((t) => `<p>${TAP[t]}</p>`).join(""), button: "Let's try",
+    body: L.body, how: L.how.map((t) => `<p>${TAP[t]()}</p>`).join(""), button: "Let's try",
   });
 }
 
@@ -399,7 +399,8 @@ function renderAbilities() {
   const busy = G.phase !== "solve";
   bar.innerHTML = ABILITIES.map((a) => {
     const active = (a.id === "shield" && G.shield) || (a.id === "scan" && G.scan && !isBig()) || (a.id === "counter" && Date.now() < G.countUntil);
-    return `<button class="ability${active ? " active" : ""}" data-ability="${a.id}" ${busy ? "disabled" : ""}>
+    const poor = !active && S.coins < a.cost;
+    return `<button class="ability${active ? " active" : ""}${poor ? " poor" : ""}" data-ability="${a.id}" ${busy ? "disabled" : ""}>
       ${icon(a.icon)}<span class="ab-name">${a.name}</span><span class="ab-cost">${coinsHTML(a.cost)}</span></button>`;
   }).join("");
   bar.querySelectorAll("[data-ability]").forEach((b) => (b.onclick = () => useAbility(b.dataset.ability)));
@@ -681,6 +682,7 @@ function updateBar() {
     $("gameStatus").innerHTML = `${icon("timer")}${Math.ceil(Math.max(0, G.rush.endAt - now) / 1000)}`;
   }
   $("gameStatus").hidden = !$("gameStatus").innerHTML.trim();   // no empty pill where the hearts used to be
+  $("gameCoins").hidden = !abilitiesOn();                       // coins matter where abilities and continues do
 }
 
 // ---------- Painting ----------
@@ -1385,7 +1387,7 @@ $("repairSkip").onclick = () => {
 };
 $("repairCard").onclick = () => showRepair(false);
 
-// ---------- Streak reminder (Android app): asked once, can be switched in Themes ----------
+// ---------- Streak reminder (Android app): asked once, can be switched in Settings ----------
 async function setReminders(on) {
   if (on && !(await askReminderPermission())) {
     on = false;
@@ -1618,6 +1620,7 @@ function setTheme(id) {
 
 function renderThemes() {
   renderReminderSetting();
+  renderMarkPicker($("markList"));
   $("appearance").innerHTML = APPEARANCES.map((a) =>
     `<button class="${S.theme === a.id ? "on" : ""}" data-id="${a.id}">${icon(a.icon)}<span>${a.name}</span></button>`).join("");
   $("appearance").querySelectorAll("button").forEach((b) => (b.onclick = () => setTheme(b.dataset.id)));
@@ -1642,6 +1645,49 @@ function renderThemes() {
   }
 }
 $("themesBtn").onclick = () => go("themes");
+
+// ---------- Cell symbols (Settings, and the first-launch setup) ----------
+function setMarks(id) {
+  S.markSet = id;
+  setMarkSet(id);
+  store.save(S);
+  paintMarkDemos();
+  if (current === "themes") renderThemes();
+  if (!$("setupModal").hidden) renderSetup();
+}
+function renderMarkPicker(box) {
+  box.innerHTML = MARK_SETS.map((m) => `
+    <button class="mark-set${markSet().id === m.id ? " on" : ""}" data-id="${m.id}">
+      <span class="mark-cells">${["die", "born", "survive"].map((t) => `<i class="${t}">${markHTML(t, m)}</i>`).join("")}</span>
+      <b>${m.name}</b></button>`).join("");
+  box.querySelectorAll("button").forEach((b) => (b.onclick = () => setMarks(b.dataset.id)));
+}
+// The little example cells in the rules.
+function paintMarkDemos() {
+  document.querySelectorAll("[data-mark]").forEach((el) => { el.innerHTML = markHTML(el.dataset.mark); });
+}
+paintMarkDemos();
+
+// First launch (and once for players who had the game before): pick a look.
+function renderSetup() {
+  $("setupAppearance").innerHTML = APPEARANCES.map((a) =>
+    `<button class="${S.theme === a.id ? "on" : ""}" data-id="${a.id}">${icon(a.icon)}<span>${a.name}</span></button>`).join("");
+  $("setupAppearance").querySelectorAll("button").forEach((b) => (b.onclick = () => { S.theme = b.dataset.id; applyTheme(S.theme); store.save(S); renderSetup(); }));
+  renderMarkPicker($("setupMarks"));
+}
+let afterSetup = null;
+function showSetup(then = null) {
+  afterSetup = then;
+  renderSetup();
+  $("setupModal").hidden = false;
+}
+$("setupGo").onclick = () => {
+  $("setupModal").hidden = true;
+  S.seenSetup = true;
+  store.save(S);
+  const next = afterSetup; afterSetup = null;
+  next?.();
+};
 
 // ---------- Playground ----------
 $("playgroundBtn").onclick = () => {
@@ -1721,7 +1767,9 @@ function closeIntro(start) {
   clearInterval(introTimer);
   $("intro").hidden = true;
   if (!S.seenIntro) { S.seenIntro = true; store.save(S); }
-  if (start && !S.tutorialDone) playTutorial(0);
+  const next = start && !S.tutorialDone ? () => playTutorial(0) : null;
+  if (!S.seenSetup) showSetup(next);       // choose the look before the first puzzle
+  else next?.();
 }
 $("introNext").onclick = () => (introIndex < INTRO.length - 1 ? showIntro(introIndex + 1) : closeIntro(true));
 $("introBack").onclick = () => showIntro(Math.max(0, introIndex - 1));
@@ -1890,6 +1938,7 @@ if (NATIVE) {
 }
 show("home");
 if (!S.seenIntro) showIntro(0);
+else if (!S.seenSetup) showSetup();          // players from before Settings existed: show the new choices once
 scheduleReminders(S, store.today());
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { scheduleReminders(S, store.today()); if (current === "home") refreshHome(); } });
 

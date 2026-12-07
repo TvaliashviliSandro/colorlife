@@ -62,7 +62,7 @@
       <div class="quad">
         <button class="soft" id="leadersBtn"><i data-icon="trophy"></i><span>Ranks</span></button>
         <button class="soft" data-shop><i data-icon="bag"></i><span>Shop</span></button>
-        <button class="soft" id="themesBtn"><i data-icon="palette"></i><span>Themes</span></button>
+        <button class="soft" id="themesBtn"><i data-icon="sliders"></i><span>Settings</span></button>
         <button class="soft" id="rulesBtn"><i data-icon="help"></i><span>Rules</span></button>
       </div>
     </nav>
@@ -87,6 +87,7 @@
       <div class="bar-title"><b id="gameTitle"></b><span id="gameSub"></span></div>
       <button class="icon-btn" data-rules aria-label="Rules"><i data-icon="help"></i></button>
       <span class="pill" id="gameStatus"></span>
+      <button class="pill coins game-coins" data-shop id="gameCoins" aria-label="Coins: open the shop"></button>
     </header>
 
     <p id="hint" class="hint"></p>
@@ -177,7 +178,7 @@
     <ul class="coin-uses">
       <li><i data-icon="sparkle"></i><span><b>Abilities</b> during a puzzle: Peek, Counter, Paintball, Rocket, Birth scan, Shield</span></li>
       <li><i data-icon="heart"></i><span><b>Continues</b> when you run out of hearts (after the first free ad)</span></li>
-      <li><i data-icon="palette"></i><span><b>Themes</b> for the board and app</span></li>
+      <li><i data-icon="sliders"></i><span><b>Settings</b>: light or dark, colour themes, cell symbols and the daily reminder</span></li>
     </ul>
     <a class="privacy-link" href="https://tvaliashvilisandro.github.io/colorlife/privacy.html" target="_blank" rel="noopener">Privacy policy</a>
   </section>
@@ -210,11 +211,14 @@
     </div>
   </section>
 
-  <!-- ============ Themes ============ -->
+  <!-- ============ Settings (appearance, cell symbols, themes, reminder) ============ -->
   <section id="themes" class="screen" hidden>
-    <header class="bar"><button class="icon-btn" data-back aria-label="Back"><i data-icon="back"></i></button><div class="bar-title"><b>Themes</b></div><button class="pill coins" data-shop id="themeCoins"></button></header>
+    <header class="bar"><button class="icon-btn" data-back aria-label="Back"><i data-icon="back"></i></button><div class="bar-title"><b>Settings</b></div><button class="pill coins" data-shop id="themeCoins"></button></header>
     <h3 class="section-title">Appearance</h3>
     <div class="appearance" id="appearance"></div>
+    <h3 class="section-title">Cell symbols</h3>
+    <p class="muted section-note">What a cell shows when you mark it: dies, born, survives. All free.</p>
+    <div class="mark-list" id="markList"></div>
     <h3 class="section-title">Colour themes</h3>
     <p class="muted section-note">Unlock with coins from your stars. More are coming.</p>
     <div id="themeList" class="theme-list"></div>
@@ -246,9 +250,9 @@
       </div>
       <h3 class="modes-title">How to answer</h3>
       <ul class="taps">
-        <li><span class="tap-demo"><i class="on"></i><i data-icon="chevron" class="tiny"></i><i class="die">✕</i></span><span>Tap a live cell once: it <b>dies</b></span></li>
-        <li><span class="tap-demo"><i class="on"></i><i data-icon="chevron" class="tiny"></i><i class="survive">●</i></span><span>Tap it twice: it <b>survives</b>. Optional: unmarked live cells already count as surviving</span></li>
-        <li><span class="tap-demo"><i></i><i data-icon="chevron" class="tiny"></i><i class="born">+</i></span><span>Tap an empty cell: it's <b>born</b></span></li>
+        <li><span class="tap-demo"><i class="on"></i><i data-icon="chevron" class="tiny"></i><i class="die" data-mark="die"></i></span><span>Tap a live cell once: it <b>dies</b></span></li>
+        <li><span class="tap-demo"><i class="on"></i><i data-icon="chevron" class="tiny"></i><i class="survive" data-mark="survive"></i></span><span>Tap it twice: it <b>survives</b>. Optional: unmarked live cells already count as surviving</span></li>
+        <li><span class="tap-demo"><i></i><i data-icon="chevron" class="tiny"></i><i class="born" data-mark="born"></i></span><span>Tap an empty cell: it's <b>born</b></span></li>
         <li><span class="tap-demo zoom-demo"><i data-icon="search"></i></span><span>Big board? <b>Pinch to zoom</b> in, drag to move, pinch out to see it all</span></li>
       </ul>
       <h3 class="modes-title">Abilities</h3>
@@ -301,6 +305,21 @@
       <input id="codeInput" class="code-input" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="HARD-XXXX-XXXXX" maxlength="80" />
       <p class="code-error" id="codeError"></p>
       <button class="primary wide big-btn" id="codeGo"><i data-icon="play"></i>Play this puzzle</button>
+    </div>
+  </div>
+
+  <!-- ============ First launch: choose the look ============ -->
+  <div id="setupModal" class="modal" hidden>
+    <div class="modal-card center-card">
+      <div class="empty-icon"><i data-icon="sliders"></i></div>
+      <h2>Make it yours</h2>
+      <p class="muted">Pick how the game looks. You can change this any time in Settings.</p>
+      <h3 class="section-title left">Appearance</h3>
+      <div class="appearance" id="setupAppearance"></div>
+      <h3 class="section-title left">Cell symbols</h3>
+      <p class="muted small-print left">What a cell shows when you mark it: dies, born, survives.</p>
+      <div class="mark-list" id="setupMarks"></div>
+      <button class="primary wide big-btn" id="setupGo"><i data-icon="check"></i>Done</button>
     </div>
   </div>
 
