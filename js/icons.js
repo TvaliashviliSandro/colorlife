@@ -51,6 +51,7 @@ const P = {
   flag: '<path d="M6 21V4.5M6 4.5h11l-2 4 2 4H6"/>',
   grave: '<path d="M6.5 20V10a5.5 5.5 0 0 1 11 0v10z"/><path d="M4.5 20h15M12 9v6M9.5 11.2h5"/>',
   sprout: '<path d="M12 20.5v-8.5"/><path d="M12 13c0-3.8-2.6-6-6.8-6 0 3.8 2.6 6 6.8 6z"/><path d="M12 11c0-3.2 2.3-5.3 6-5.3 0 3.2-2.3 5.3-6 5.3z"/>',
+  flagfill: '<path d="M6 21.5V2.5"/><path d="M6.5 3.5h12.5l-3.6 4.8 3.6 4.8H6.5z" fill="currentColor"/>',
   sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>',
 };
 

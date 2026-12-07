@@ -1,5 +1,5 @@
 // Offline support: cache the app shell, serve it from cache, refresh in the background.
-const CACHE = "color-life-game-v24";
+const CACHE = "color-life-game-v25";
 const FILES = [
   "./", "index.html", "style.css", "manifest.webmanifest",
   "js/app.js", "js/puzzles.js", "js/life.js", "js/rng.js", "js/store.js", "js/themes.js", "js/playground.js", "js/sim.js", "js/icons.js", "js/monetize.js", "js/config.js", "js/bigpuzzle.js", "js/boardcanvas.js", "js/gen-worker.js", "js/notify.js", "js/marks.js",

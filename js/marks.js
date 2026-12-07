@@ -6,6 +6,9 @@ export const MARK_SETS = [
   { id: "symbols", name: "Symbols", die: "close", born: "plus", survive: "dot" },
   { id: "life", name: "Life", die: "grave", born: "sprout", survive: "heart" },
   { id: "emoji", name: "Emoji", emoji: true, die: "💀", born: "🐣", survive: "💚" },
+  // Births look different in shape, not just colour: a big yellow flag on an empty
+  // square, like Minesweeper. Easy to spot from far away.
+  { id: "flags", name: "Flags", die: "close", born: "flagfill", survive: "dot", bornFlag: true },
   { id: "colours", name: "Colours only", none: true },
 ];
 const WORD = { die: "dies", born: "born", survive: "survives" };
@@ -21,6 +24,7 @@ export function setMarkSet(id) {
 export function markHTML(m, set = current) {
   if (set.none) return "";
   if (set.emoji) return `<span class="emoji" aria-label="${WORD[m]}">${set[m]}</span>`;
+  if (set.bornFlag && m === "born") return `<span class="flag-born">${icon("flagfill")}</span>`;
   return icon(set[m]);
 }
 

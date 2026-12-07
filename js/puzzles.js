@@ -38,7 +38,6 @@ export function puzzleConfig(diffId, dims) {
 
 // ---------- Tutorial: one rule at a time ----------
 export const TUTORIAL = [
-  { title: "Survive", size: 5, cells: [[1, 1], [2, 1], [1, 2], [2, 2]] },
   { title: "Lonely cells die", size: 5, cells: [[0, 0], [1, 0], [0, 1], [1, 1], [3, 3]] },
   { title: "Birth", size: 5, cells: [[1, 1], [2, 1], [1, 2]] },
   { title: "Crowded cells die", size: 5, cells: [[1, 1], [2, 1], [3, 1], [1, 2], [2, 2], [3, 2]] },
@@ -170,7 +169,7 @@ export function makePuzzle(seed, cfg, onProgress) {
     const r = search(rng, cfg);
     if (acceptable(r.cells, r.a, cfg)) return build(r.cells, r.a.next, cfg.size, cfg.slack);
   }
-  return fromTutorial(TUTORIAL[4]);   // never expected; keeps the game playable
+  return fromTutorial(TUTORIAL[3]);   // never expected; keeps the game playable
 }
 
 function build(start, next, size, slack = 1) {

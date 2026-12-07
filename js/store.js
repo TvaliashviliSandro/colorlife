@@ -14,6 +14,8 @@ const defaults = () => ({
   dailyBonus: null,          // date the shop's daily bonus was last claimed
   simSpeed: 1,               // replay speed in the end popup
   abilityUses: {},           // ability id -> times used (playtest feedback)
+  freeAbilities: {},         // ability id -> free uses left (the starter gift after the tutorial)
+  starterGift: false,
   coins: 0, totalStars: 0,
   perfectStreak: 0, bestPerfect: 0,
   daily: { last: null, streak: 0, best: 0, results: {}, freeRepair: null, repaired: [] },

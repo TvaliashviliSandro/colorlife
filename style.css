@@ -1047,7 +1047,7 @@ button.small { padding: 7px 12px; font-size: 13px; }
 .mark-cells i.die { background: var(--die); }
 .mark-cells i.born { background: var(--born); }
 .mark-cells i.survive { background: var(--survive); }
-.mark-cells .ic, .tap-demo .ic:not(.tiny), .mini.big i .ic { width: 62%; height: 62%; stroke-width: 3; }
+.mark-cells .ic, .tap-demo i .ic, .tap-demo span .ic, .mini.big i .ic { width: 62%; height: 62%; stroke-width: 3; }
 .mark-cells .emoji { font-size: 17px; line-height: 1; }
 .tap-demo .emoji { font-size: 12px; line-height: 1; }
 .mini.big i .emoji { font-size: 17px; line-height: 1; }
@@ -1062,3 +1062,57 @@ button.small { padding: 7px 12px; font-size: 13px; }
 .game-coins { font-size: 13px; padding: 5px 9px; }
 .game-coins[hidden] { display: none; }
 .ability.poor { opacity: .5; }
+
+/* "Flags" symbols: a born cell is a big yellow flag on an empty square */
+.cell.m-born:has(.flag-born), .mark-cells i.born:has(.flag-born), .tap-demo .born:has(.flag-born), .mini.big i.born:has(.flag-born) { background: var(--empty) !important; }
+.flag-born { display: grid; place-items: center; width: 100%; height: 100%; color: var(--born); }
+.glyph .flag-born .ic, .mark-cells .flag-born .ic, .tap-demo .flag-born .ic, .mini.big .flag-born .ic { width: 88%; height: 88%; stroke-width: 2.4; }
+
+/* Red dot: something free is waiting (only the daily bonus, never ads) */
+.has-ping { position: relative; }
+.ping {
+  position: absolute; top: 6px; right: 8px; width: 10px; height: 10px; border-radius: 50%;
+  background: #e5483b; box-shadow: 0 0 0 2px var(--bg); animation: ping 1.8s ease-out infinite;
+}
+.ping[hidden] { display: none; }
+@keyframes ping { 0% { box-shadow: 0 0 0 2px var(--bg), 0 0 0 2px rgba(229, 72, 59, .55); } 70%, 100% { box-shadow: 0 0 0 2px var(--bg), 0 0 0 9px rgba(229, 72, 59, 0); } }
+
+/* Hint above the board: picture chips */
+#hint { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 8px; font-size: 12.5px; }
+.hint-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px 4px 5px; border-radius: 999px; background: var(--raised); color: var(--text); white-space: nowrap; }
+.hint-chip .tap-demo i, .hint-chip .tap-demo > span { width: 18px; height: 18px; border-radius: 5px; }
+.hint-chip .heart-on { width: 16px; height: 16px; color: var(--die); }
+.hint-ic { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }
+.hint-ic .ic { width: 15px; height: 15px; }
+.count-pic { background: var(--live) !important; color: var(--bg) !important; font-size: 11px; font-weight: 700; }
+
+/* Free abilities from the starter gift */
+.ab-free { color: var(--survive); font-weight: 700; }
+
+/* Tutorial lesson demo: count, tap, next step */
+.lesson-demo { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-bottom: 12px; }
+.mini.big.demo { grid-template-columns: repeat(3, 40px); gap: 5px; }
+.mini.big.demo i { width: 40px; height: 40px; border-radius: 10px; background: var(--empty); position: relative; transition: background .25s, transform .25s, box-shadow .25s; }
+.mini.big.demo i.on { background: var(--live); }
+.mini.big.demo i.nb { box-shadow: 0 0 0 3px var(--accent); }
+.mini.big.demo i.focus { box-shadow: 0 0 0 3px var(--text); }
+.mini.big.demo i.die { background: var(--die); }
+.mini.big.demo i.born { background: var(--born); }
+.mini.big.demo i.tapped { animation: tap-press .5s ease-out; }
+.mini.big.demo i.tapped::after {
+  content: ""; position: absolute; inset: -6px; border-radius: 14px; border: 3px solid var(--accent); opacity: 0;
+  animation: tap-ring .6s ease-out;
+}
+.mini.big.demo i.gone { background: var(--empty); animation: fade-out .4s ease-out; }
+.mini.big.demo i.pop { animation: pop-in .35s cubic-bezier(.3, 1.6, .5, 1); }
+.nb-count {
+  position: absolute; inset: 0; display: grid; place-items: center; font-size: 18px; font-weight: 800;
+  color: var(--accent);
+}
+.mini.big.demo i.on .nb-count { color: var(--bg); }
+.demo-caption { margin: 0; min-height: 1.4em; font-size: 14px; color: var(--muted); }
+.demo-caption b { color: var(--text); }
+@keyframes tap-press { 0% { transform: scale(1); } 30% { transform: scale(.82); } 100% { transform: scale(1); } }
+@keyframes tap-ring { 0% { opacity: .9; transform: scale(.7); } 100% { opacity: 0; transform: scale(1.15); } }
+@keyframes fade-out { from { background: var(--die); } }
+@keyframes pop-in { from { transform: scale(.3); } }

@@ -160,13 +160,14 @@ function refresh() {
 function refreshHome() {
   $("playSub").textContent = S.tutorialDone
     ? `Choose a difficulty · last: ${difficulty(S.lastDifficulty).name}`
-    : "Starts with a quick 5-step tutorial";
+    : "Starts with a quick 4-step tutorial";
   const d = store.today(), n = store.dailyNumber(d), done = S.daily.results[d];
   $("dailySub").textContent = done ? `#${n} done · ${done.stars}/3 stars · new one tomorrow` : `#${n} · ${dailyDifficulty(d).name} · today's puzzle is ready`;
   $("dailyBtn").classList.toggle("done", !!done);
   $("endlessSub").textContent = S.endlessBest ? `One pattern, step after step · best ${plural(S.endlessBest, "step")}` : "One pattern, step after step";
   $("rushSub").textContent = `60 seconds · best ${S.rushBest}`;
   $("statDaily").textContent = store.currentDailyStreak(S, d);
+  $("shopPing").hidden = S.dailyBonus === d;          // red dot: today's free 100 coins are waiting (ads never get one)
   const broken = store.repairableStreak(S, d);
   $("repairCard").hidden = !broken;
   if (broken) {
@@ -310,34 +311,32 @@ function drawMiniOverview() {
   mm.addEventListener("contextmenu", (e) => e.preventDefault());
 })();
 
-// ---------- Tutorial lessons (popup before each of the 5 tutorial puzzles) ----------
-// Example grids are 3×3, middle cell = index 4. "on" = live, "" = empty.
+// ---------- Tutorial lessons (popup before each of the 4 tutorial puzzles) ----------
+// Each popup plays a little demo on a 3×3 grid: count the middle cell's neighbours,
+// tap it, see the next step. Then the player does the same on the real board.
+// Grids: middle cell = index 4. "on" = live, "" = empty.
 const TAP = {
-  survive: () => `<span class="tap-demo"><span class="on"></span>${icon("chevron", "tiny")}<span class="on"></span></span><span>Live cells <b>survive by default</b>. Tap twice to mark one green if you like</span>`,
-  die: () => `<span class="tap-demo"><span class="on"></span>${icon("chevron", "tiny")}<span class="die">${markHTML("die")}</span></span><span>Tap a live cell <b>once</b>: it dies</span>`,
-  born: () => `<span class="tap-demo"><span></span>${icon("chevron", "tiny")}<span class="born">${markHTML("born")}</span></span><span>Tap an <b>empty</b> cell: it's born</span>`,
+  survive: () => `<span class="tap-demo"><span class="on"></span>${icon("chevron", "tiny")}<span class="on"></span></span><span>Live cells <b>survive</b> unless you tap them</span>`,
+  die: () => `<span class="tap-demo"><span class="on"></span>${icon("chevron", "tiny")}<span class="die">${markHTML("die")}</span></span><span>Tap a live cell <b>once</b>: dies</span>`,
+  born: () => `<span class="tap-demo"><span></span>${icon("chevron", "tiny")}<span class="born">${markHTML("born")}</span></span><span>Tap an <b>empty</b> square: born</span>`,
 };
 const LESSONS = [
-  { title: "Survive",
-    before: ["", "on", "", "", "on", "on", "", "", ""], result: "survive",
-    body: "Your job: predict what every cell does in the <b>next step</b>.<br>Each cell counts its <b>8 neighbours</b> (diagonals too). A live cell with <b>2 or 3</b> live neighbours <b>survives</b>. Live cells count as surviving unless you mark them, so here you can just press Check, or tap them green first.",
-    how: ["survive"] },
   { title: "Lonely cells die",
-    before: ["on", "", "", "", "on", "", "", "", ""], result: "die",
-    body: "A live cell with <b>0 or 1</b> live neighbours <b>dies</b> of loneliness.",
-    how: ["survive", "die"] },
+    before: ["on", "", "", "", "on", "", "", "", ""], result: "die", why: "only 1 neighbour", tap: "Tap it once: it dies",
+    body: "Each cell counts its <b>8 neighbours</b>. <b>0 or 1</b>? It dies.",
+    how: ["die", "survive"] },
   { title: "Birth",
-    before: ["on", "", "on", "", "", "", "", "on", ""], result: "born",
-    body: "An <b>empty</b> cell with <b>exactly 3</b> live neighbours is <b>born</b>.",
-    how: ["survive", "born"] },
+    before: ["on", "", "on", "", "", "", "", "on", ""], result: "born", why: "exactly 3 neighbours", tap: "Tap it: it's born",
+    body: "An empty square with <b>exactly 3</b> neighbours comes to life.",
+    how: ["born", "survive"] },
   { title: "Crowded cells die",
-    before: ["on", "", "on", "", "on", "", "on", "", "on"], result: "die",
-    body: "A live cell with <b>4 or more</b> live neighbours <b>dies</b> from overcrowding.",
-    how: ["survive", "die", "born"] },
+    before: ["on", "", "on", "", "on", "", "on", "", "on"], result: "die", why: "4 neighbours: too many", tap: "Tap it once: it dies",
+    body: "<b>4 or more</b> neighbours: dies. <b>2 or 3</b>: survives.",
+    how: ["die", "born"] },
   { title: "Put it all together",
     rules: true,
-    body: "Use every rule at once. Check each live cell, then look for empty cells with exactly 3 neighbours. A wrong Check flags your mistakes so you can fix them.",
-    how: ["survive", "die", "born"] },
+    body: "Use every rule at once. A wrong Check shows your mistakes.",
+    how: ["die", "born", "survive"] },
 ];
 
 function lessonExample(L) {
@@ -348,9 +347,36 @@ function lessonExample(L) {
       <li><i class="sw die"></i><span><b>4+</b> neighbours: dies</span></li>
       <li><i class="sw born"></i><span>empty + <b>exactly 3</b>: born</span></li></ul>`;
   }
-  const grid = (cells) => `<div class="mini big">${cells.map((c) => `<i class="${c}">${["die", "born", "survive"].includes(c) ? markHTML(c) : ""}</i>`).join("")}</div>`;
-  const after = L.before.map((c, i) => (i === 4 ? L.result : c ? "ghost" : ""));
-  return `<div class="lesson-grids"><div>${grid(L.before)}<small>now</small></div><span class="arrow">${icon("next")}</span><div>${grid(after)}<small>next step</small></div></div>`;
+  return `<div class="lesson-demo"><div class="mini big demo" id="lessonDemo"></div><p class="demo-caption" id="lessonCaption"></p></div>`;
+}
+
+// The demo loop: 0 look · 1 count the neighbours · 2 tap · 3 next step.
+let demoTimer = null;
+function startLessonDemo(L) {
+  clearInterval(demoTimer);
+  if (L.rules) return;
+  const n = L.before.filter((c, i) => c && i !== 4).length;
+  let f = 0;
+  const draw = () => {
+    const cells = L.before.map((c, i) => {
+      if (i === 4) {
+        if (f === 2) return `<i class="${L.result} tapped">${markHTML(L.result)}</i>`;
+        if (f === 3) return `<i class="${L.result === "born" ? "on pop" : "gone"}"></i>`;
+        return `<i class="${c}${f === 1 ? " focus" : ""}">${f === 1 ? `<b class="nb-count">${n}</b>` : ""}</i>`;
+      }
+      return `<i class="${c}${f === 1 && c ? " nb" : ""}"></i>`;
+    });
+    $("lessonDemo").innerHTML = cells.join("");
+    $("lessonCaption").innerHTML = [
+      "Look at the middle square",
+      `It has <b>${L.why}</b>…`,
+      `…so: <b>${L.tap}</b>`,
+      L.result === "born" ? "Next step: a new cell!" : "Next step: it's gone",
+    ][f];
+    f = (f + 1) % 4;
+  };
+  draw();
+  demoTimer = setInterval(() => { if ($("lesson").hidden) clearInterval(demoTimer); else draw(); }, 1500);
 }
 
 function showLesson(n) {
@@ -359,6 +385,7 @@ function showLesson(n) {
     step: `Lesson ${n} of ${LESSONS.length}`, title: L.title, example: lessonExample(L),
     body: L.body, how: L.how.map((t) => `<p>${TAP[t]()}</p>`).join(""), button: "Let's try",
   });
+  startLessonDemo(L);
 }
 
 function showPopup({ step, title, example = "", body, how, button }) {
@@ -373,7 +400,7 @@ function showPopup({ step, title, example = "", body, how, button }) {
   m.firstElementChild.style.animation = "none"; void m.offsetWidth; m.firstElementChild.style.animation = "";
   $("lessonGo").focus();
 }
-const closeLesson = () => { $("lesson").hidden = true; };
+const closeLesson = () => { $("lesson").hidden = true; clearInterval(demoTimer); };
 $("lessonGo").onclick = closeLesson;
 
 // ---------- Abilities ----------
@@ -385,6 +412,7 @@ const ABILITIES = [
   { id: "scan", name: "Birth scan", icon: "radar", cost: 50, desc: "Outlines every cell that will be born (on big boards: the ones on screen)." },
   { id: "shield", name: "Shield", icon: "shield", cost: 30, desc: "Your next wrong Check doesn't cost a heart." },
 ];
+const STARTER_GIFT = { peek: 3, paintball: 2, shield: 1 };
 const abilityById = (id) => ABILITIES.find((a) => a.id === id);
 const abilitiesOn = () => G && ["play", "shared", "daily", "endless"].includes(G.mode);
 
@@ -399,9 +427,9 @@ function renderAbilities() {
   const busy = G.phase !== "solve";
   bar.innerHTML = ABILITIES.map((a) => {
     const active = (a.id === "shield" && G.shield) || (a.id === "scan" && G.scan && !isBig()) || (a.id === "counter" && Date.now() < G.countUntil);
-    const poor = !active && S.coins < a.cost;
+    const free = freeLeft(a.id), poor = !active && !free && S.coins < a.cost;
     return `<button class="ability${active ? " active" : ""}${poor ? " poor" : ""}" data-ability="${a.id}" ${busy ? "disabled" : ""}>
-      ${icon(a.icon)}<span class="ab-name">${a.name}</span><span class="ab-cost">${coinsHTML(a.cost)}</span></button>`;
+      ${icon(a.icon)}<span class="ab-name">${a.name}</span><span class="ab-cost">${free ? `<span class="ab-free">Free ×${free}</span>` : coinsHTML(a.cost)}</span></button>`;
   }).join("");
   bar.querySelectorAll("[data-ability]").forEach((b) => (b.onclick = () => useAbility(b.dataset.ability)));
 }
@@ -415,7 +443,7 @@ function useAbility(id) {
     const v = visibleCells();
     if ((v.x1 - v.x0) * (v.y1 - v.y0) > ON_SCREEN_MAX ** 2) { toast(`Zoom in first: on big boards ${a.name} only covers what's on screen (up to ${ON_SCREEN_MAX}×${ON_SCREEN_MAX} cells).`, 3200); return; }
   }
-  if (S.coins < a.cost) { toast("Not enough coins"); openShop(); return; }
+  if (!freeLeft(a.id) && S.coins < a.cost) { toast("Not enough coins"); openShop(); return; }
   if (a.target) {
     G.phase = "target";
     G.target = { id, orient: "row" };
@@ -454,8 +482,10 @@ function visibleCells() {
   };
 }
 
+const freeLeft = (id) => S.freeAbilities?.[id] || 0;
 function charge(a) {
-  spend(a.cost);
+  if (freeLeft(a.id)) S.freeAbilities[a.id]--;      // starter gift first, then coins
+  else spend(a.cost);
   G.used.push(a.id);
   S.abilityUses[a.id] = (S.abilityUses[a.id] || 0) + 1;
   store.save(S);
@@ -638,16 +668,21 @@ function hideZoomTip(seen) {
   if (seen) { S.seenZoomTip = true; store.save(S); }
 }
 
+// The hint above the board: small pictures with a few words, not sentences.
+const chip = (visual, label) => `<span class="hint-chip">${visual}<span>${label}</span></span>`;
+const tapPic = (from, to) => `<span class="tap-demo"><span class="${from}"></span>${icon("chevron", "tiny")}<span class="${to}">${markHTML(to)}</span></span>`;
+const iconPic = (name) => `<span class="hint-ic">${icon(name)}</span>`;
 function hintFor() {
   if (G.mode === "tutorial")
-    return "The small number on each cell is how many live neighbours it has.";
+    return chip('<span class="tap-demo"><span class="count-pic">3</span></span>', "= live neighbours");
   if (G.mode === "endless" && G.endless.steps === 0)
-    return "Your answer becomes the next board. The edge is a wall: nothing exists outside it.";
+    return chip(iconPic("infinity"), "Your answer is the next board") + chip(iconPic("lock"), "Edges are walls");
   if (isBig() && (G.mode === "shared" || (S.diffStats[G.diff]?.solved || 0) < 2))
-    return "One big puzzle: large patterns joined by bridges where they run into each other. Tap anywhere to zoom in, pinch out to see it all. The minimap shows everything: tap it to jump there.";
-  if (G.mode === "shared") return "A friend sent you this puzzle. Solve it, then watch where it goes!";
+    return chip(iconPic("search"), "Tap to zoom") + chip(iconPic("fit"), "Pinch out: see all") + chip(iconPic("eye"), "Minimap: tap to jump");
+  const taps = chip(tapPic("on", "die"), "1 tap") + chip(tapPic("on", "survive"), "2 taps") + chip(tapPic("", "born"), "tap empty");
+  if (G.mode === "shared") return chip(iconPic("hash"), "A friend's puzzle") + taps;
   if (G.mode === "daily" || (G.mode === "play" && (S.diffStats[G.diff]?.solved || 0) < 2))
-    return 'Live cells survive unless you tap them: once for <i class="sw die"></i> dies, twice for <i class="sw survive"></i> survives (optional). Tap empty cells that will be born <i class="sw born"></i>. Each wrong Check costs a heart.';
+    return taps + chip(icon("heart", "fill heart-on"), "wrong Check: −1");
   return "";
 }
 
@@ -845,6 +880,10 @@ async function showAd(onReward, reward) {
 
 // ---------- Finishing a puzzle ----------
 const endSim = createSim($("endSim"), $("endSimCaption"));
+function playEndSim() {
+  endSim.play(new Set(G.puzzle.frames[1]), G.puzzle.w, G.puzzle.h);
+  paintPause();
+}
 
 function revealAnswer() {
   const p = G.puzzle;
@@ -878,6 +917,12 @@ function finish(win) {
     const last = G.step === TUTORIAL.length - 1;
     if (last) { S.tutorialDone = true; title = "Tutorial complete"; }
     lines.push(["Lesson reward", 5]);
+    // Finishing the tutorial: a starter gift of free abilities, once.
+    if (last && !S.starterGift) {
+      S.starterGift = true;
+      for (const [id, n] of Object.entries(STARTER_GIFT)) S.freeAbilities[id] = (S.freeAbilities[id] || 0) + n;
+      G.gift = true;
+    }
     buttons = last
       ? [["Home", goHomeNow, false, "back"], ["Choose difficulty", () => { goHomeNow(); setTimeout(() => go("difficulty"), 80); }, true, "next"]]
       : [["Skip tutorial", skipTutorial], ["Next lesson", () => playTutorial(G.step + 1), true, "next"]];
@@ -917,7 +962,8 @@ function finish(win) {
   store.save(S);
   updateBar();
   G.lastStars = stars;
-  const text = G.mode === "daily" && G.used.length ? `${plural(G.used.length, "ability")} used: your shared result will say so`
+  const text = G.gift ? `${icon("gift")} <b>Starter gift:</b> ${Object.entries(STARTER_GIFT).map(([id, n]) => `${n} free ${abilityById(id).name}`).join(", ")}. Find them under the board.`
+    : G.mode === "daily" && G.used.length ? `${plural(G.used.length, "ability")} used: your shared result will say so`
     : win ? "" : "Here's the right answer and where it goes next.";
   const game = G;
   setTimeout(() => { if (G === game) openEnd({ stars, title, text, lines, preview: true, buttons }); }, 800);
@@ -959,7 +1005,7 @@ function openEnd({ stars, title, text = "", lines = [], preview, buttons }) {
   }
   $("endModal").hidden = false;
   $("endModal").firstElementChild.scrollTop = 0;
-  if (preview) requestAnimationFrame(() => { if (G === game && !G.reviewing) endSim.play(new Set(G.puzzle.frames[1]), G.puzzle.w, G.puzzle.h); });
+  if (preview) requestAnimationFrame(() => { if (G === game && !G.reviewing) playEndSim(); });
 }
 
 function toggleReview(on, quiet = false) {
@@ -968,7 +1014,7 @@ function toggleReview(on, quiet = false) {
   $("endPreview").hidden = on || !G.preview;
   $("endMistakesLabel").textContent = on ? (G.preview ? "Back to the replay" : "Hide mistakes") : `Check mistakes (${plural(G.attempts.length, "wrong check")})`;
   if (on) { endSim.stop(); showAttempt(0); }
-  else if (G.preview && !quiet) endSim.play(new Set(G.puzzle.frames[1]), G.puzzle.w, G.puzzle.h);
+  else if (G.preview && !quiet) playEndSim();
 }
 
 const MARK_WORD = { survive: "survives", die: "dies", born: "born" };
@@ -1005,7 +1051,13 @@ function showAttempt(i) {
     $("revWhy").innerHTML = explain(c.dataset.k, start, marks.get(c.dataset.k));
   };
 }
-$("endReplay").onclick = () => endSim.replay();
+$("endReplay").onclick = () => { endSim.replay(); paintPause(); };
+// Pause the replay to look at the pattern at this step.
+function paintPause() {
+  const p = endSim.isPaused();
+  $("endPause").innerHTML = p ? `${icon("play")}Play` : `${icon("pause")}Pause`;
+}
+$("endPause").onclick = () => { endSim.pause(!endSim.isPaused()); paintPause(); };
 
 // Custom boards: close the popup and pan around the answer; tap a cell to see why.
 function exploreBoard() {
@@ -1020,7 +1072,7 @@ $("showResults").onclick = () => {
   $("board").classList.add("locked");
   $("doneBar").hidden = true;
   $("endModal").hidden = false;
-  if (G.preview && !G.reviewing) endSim.play(new Set(G.puzzle.frames[1]), G.puzzle.w, G.puzzle.h);
+  if (G.preview && !G.reviewing) playEndSim();
 };
 
 // Replay speed: 0.5× / 1× / 2× / 3×, remembered between games.
@@ -1555,6 +1607,7 @@ function renderShop(pricesChanged = false) {
   const claimed = S.dailyBonus === store.today();
   $("dailyBonusSub").innerHTML = claimed ? "Claimed today · come back tomorrow" : `+${coinsHTML(DAILY_BONUS)} once a day`;
   $("dailyBonusBtn").disabled = claimed;
+  $("bonusPing").hidden = claimed;
   const packs = $("packs");
   if (pricesChanged) packs.innerHTML = "";
   if (!packs.childElementCount) {

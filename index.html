@@ -61,7 +61,7 @@
       </button>
       <div class="quad">
         <button class="soft" id="leadersBtn"><i data-icon="trophy"></i><span>Ranks</span></button>
-        <button class="soft" data-shop><i data-icon="bag"></i><span>Shop</span></button>
+        <button class="soft has-ping" data-shop><i data-icon="bag"></i><span>Shop</span><span class="ping" id="shopPing" hidden></span></button>
         <button class="soft" id="themesBtn"><i data-icon="sliders"></i><span>Settings</span></button>
         <button class="soft" id="rulesBtn"><i data-icon="help"></i><span>Rules</span></button>
       </div>
@@ -170,7 +170,7 @@
     <h3 class="section-title">Free coins</h3>
     <div class="shop-free">
       <button class="shop-card" id="adCoinsBtn"><span class="mode-icon" style="--tint: var(--accent)"><i data-icon="tv"></i></span><span class="mode-text"><b>Watch an ad</b><small id="adCoinsSub">+50 coins</small></span></button>
-      <button class="shop-card" id="dailyBonusBtn"><span class="mode-icon" style="--tint: var(--survive)"><i data-icon="gift"></i></span><span class="mode-text"><b>Daily bonus</b><small id="dailyBonusSub">+100 coins</small></span></button>
+      <button class="shop-card has-ping" id="dailyBonusBtn"><span class="mode-icon" style="--tint: var(--survive)"><i data-icon="gift"></i></span><span class="mode-text"><b>Daily bonus</b><small id="dailyBonusSub">+100 coins</small></span><span class="ping" id="bonusPing" hidden></span></button>
     </div>
     <h3 class="section-title">Coin packs</h3>
     <div class="packs" id="packs"></div>
@@ -275,7 +275,7 @@
   <!-- ============ Tutorial lesson popup ============ -->
   <div id="lesson" class="modal lesson" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="lessonTitle">
-      <p class="lesson-step" id="lessonStep">Lesson 1 of 5</p>
+      <p class="lesson-step" id="lessonStep">Lesson 1 of 4</p>
       <h2 id="lessonTitle"></h2>
       <div class="lesson-example" id="lessonExample"></div>
       <p class="lesson-body" id="lessonBody"></p>
@@ -411,6 +411,7 @@
         </div>
         <div class="end-sim-bar">
           <small id="endSimCaption"></small>
+          <button class="link" id="endPause"><i data-icon="pause"></i>Pause</button>
           <button class="link" id="endReplay"><i data-icon="replay"></i>Watch again</button>
         </div>
       </div>

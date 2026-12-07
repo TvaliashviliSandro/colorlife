@@ -9,7 +9,7 @@ const signature = (cells) => [...cells].sort().join(";");
 
 export function createSim(canvas, caption) {
   const ctx = canvas.getContext("2d");
-  let raf = 0, run = null, last = null, stepMs = BASE_STEP_MS;
+  let raf = 0, run = null, last = null, stepMs = BASE_STEP_MS, paused = false;
 
   function colors() {
     const css = getComputedStyle(document.documentElement);
@@ -19,12 +19,14 @@ export function createSim(canvas, caption) {
 
   function stop() {
     cancelAnimationFrame(raf);
+    raf = 0;
     run = null;
   }
 
   // cells: Set of "x,y" on a bw×bh board. The board starts filling the canvas.
   function play(cells, bw, bh = bw) {
     stop();
+    paused = false;
     last = { cells: new Set(cells), bw, bh };
     const size = Math.max(bw, bh);
     const dpr = window.devicePixelRatio || 1;
@@ -48,7 +50,8 @@ export function createSim(canvas, caption) {
     const elapsed = t - r.t0;
 
     // Step the simulation (after a short pause on the solved board).
-    if (!r.done && elapsed > 700 && t - r.lastStep >= stepMs) {
+    if (paused) r.lastStep = t;                        // hold this step on screen
+    else if (!r.done && elapsed > 700 && t - r.lastStep >= stepMs) {
       r.lastStep = t;
       const next = step(r.live);
       r.born = new Set([...next].filter((k) => !r.live.has(k)));
@@ -87,7 +90,7 @@ export function createSim(canvas, caption) {
     r.cy += ((minY + maxY) / 2 - r.cy) * 0.08;
 
     draw(r);
-    if (!r.done || elapsed < 2500) raf = requestAnimationFrame(frame);
+    raf = !r.done || elapsed < 2500 ? requestAnimationFrame(frame) : 0;
   }
 
   function draw(r) {
@@ -130,5 +133,12 @@ export function createSim(canvas, caption) {
     }
   }
 
-  return { play, stop, replay: () => last && play(last.cells, last.bw, last.bh), speed: (m) => { stepMs = BASE_STEP_MS / m; } };
+  // Pause / resume: freeze on the current step to look at the pattern.
+  function pause(on) {
+    paused = on;
+    if (!on && run && !raf) raf = requestAnimationFrame(frame);
+    if (run && on) caption.textContent = `Paused at step ${run.gen} · ${run.live.size} cells`;
+  }
+
+  return { play, stop, pause, isPaused: () => paused, isRunning: () => !!run && !run.done, replay: () => last && play(last.cells, last.bw, last.bh), speed: (m) => { stepMs = BASE_STEP_MS / m; } };
 }
