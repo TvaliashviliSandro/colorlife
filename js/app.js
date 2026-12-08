@@ -1914,7 +1914,7 @@ function showIntro(i = 0) {
   $("introCaption").textContent = s.caption || "";
   $("introCaption").hidden = !s.caption;
   $("introDots").innerHTML = INTRO.map((_, j) => `<i class="${j === i ? "on" : ""}"></i>`).join("");
-  $("introBack").style.visibility = i === 0 ? "hidden" : "";
+  $("introBack").hidden = i === 0;       // first page: Next fills the whole row
   $("introNext").innerHTML = i < INTRO.length - 1 ? `Next${icon("next")}` : S.tutorialDone ? "Let's play" : `Start the tutorial${icon("next")}`;
   $("introSkip").hidden = i === INTRO.length - 1;
   clearInterval(introTimer);
