@@ -1048,12 +1048,8 @@ button.small { padding: 7px 12px; font-size: 13px; }
 .mark-cells i.born { background: var(--born); }
 .mark-cells i.survive { background: var(--survive); }
 .mark-cells .ic, .tap-demo i .ic, .tap-demo span .ic, .mini.big i .ic { width: 62%; height: 62%; stroke-width: 3; }
-.mark-cells .emoji { font-size: 17px; line-height: 1; }
-.tap-demo .emoji { font-size: 12px; line-height: 1; }
-.mini.big i .emoji { font-size: 17px; line-height: 1; }
 /* Emoji on the board scale with the cell */
 .cell { container-type: inline-size; }
-.glyph .emoji { font-size: 58cqi; line-height: 1; }
 .section-title.left, .left { align-self: stretch; text-align: left; margin-bottom: 0; }
 #setupModal .appearance { width: 100%; }
 #setupModal .modal-card { gap: 10px; }
@@ -1116,3 +1112,26 @@ button.small { padding: 7px 12px; font-size: 13px; }
 @keyframes tap-ring { 0% { opacity: .9; transform: scale(.7); } 100% { opacity: 0; transform: scale(1.15); } }
 @keyframes fade-out { from { background: var(--die); } }
 @keyframes pop-in { from { transform: scale(.3); } }
+
+/* ---------- Playground: My patterns ---------- */
+.patterns-card { display: flex; flex-direction: column; gap: 12px; max-height: 86vh; }
+.patterns-card h2 { margin: 0; }
+#patternsClose { width: 100%; padding: 12px; }
+.pattern-save, .pattern-open { display: flex; gap: 8px; width: 100%; }
+.pattern-save input, .pattern-open input {
+  flex: 1; min-width: 0; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--raised); color: var(--text); font: inherit;
+}
+.pattern-save button, .pattern-open button { flex: none; padding: 0 16px; }
+.pattern-list { width: 100%; display: grid; gap: 6px; overflow-y: auto; max-height: 46vh; }
+.pattern-empty { color: var(--muted); text-align: center; margin: 8px 0; }
+.pattern-row { display: flex; align-items: center; gap: 4px; background: var(--raised); border-radius: 12px; padding: 6px; }
+.pattern-open-btn {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; background: none; border: 0;
+  color: var(--text); text-align: left; padding: 0; font: inherit; cursor: pointer;
+}
+.pattern-open-btn span { display: grid; min-width: 0; }
+.pattern-open-btn b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pattern-open-btn small { color: var(--muted); }
+.pattern-thumb { width: 44px; height: 44px; flex: none; border-radius: 8px; background: var(--empty); }
+.pattern-row .icon-btn.confirm { width: auto; padding: 0 10px; color: var(--die); font-weight: 600; font-size: 13px; }

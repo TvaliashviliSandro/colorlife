@@ -184,10 +184,28 @@
   </section>
 
   <!-- ============ Playground ============ -->
+  <div class="modal" id="patternsModal" hidden>
+    <div class="modal-card patterns-card">
+      <h2>My patterns</h2>
+      <div class="pattern-save">
+        <input id="patternName" maxlength="30" placeholder="Name this pattern" autocomplete="off" />
+        <button class="primary" id="patternSave">Save</button>
+      </div>
+      <div id="patternList" class="pattern-list"></div>
+      <div class="pattern-open">
+        <input id="patternLinkInput" placeholder="Paste a friend's pattern link" autocomplete="off" />
+        <button class="soft" id="patternOpen">Open</button>
+      </div>
+      <button class="soft" id="patternsClose">Close</button>
+    </div>
+  </div>
+
   <section id="playground" class="screen playground" hidden>
     <header class="bar">
       <button class="icon-btn" data-back aria-label="Back"><i data-icon="back"></i></button>
       <div class="bar-title"><b>Playground</b><span>Gen <b id="pgGen">0</b> · Cells <b id="pgPop">0</b></span></div>
+      <button class="icon-btn" id="pgShare" aria-label="Share this pattern"><i data-icon="share"></i></button>
+      <button class="icon-btn" id="pgSaved" aria-label="My patterns"><i data-icon="bookmark"></i></button>
       <button class="icon-btn" data-rules aria-label="Rules"><i data-icon="help"></i></button>
     </header>
     <div class="pg-stage"><canvas id="pgBoard"></canvas></div>

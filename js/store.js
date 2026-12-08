@@ -28,6 +28,7 @@ const defaults = () => ({
   seenZoomTip: false,
   seenIntro: false,
   seenSetup: false,          // first-launch "make it yours" (appearance + cell symbols)
+  patterns: [],              // playground drawings: { name, rle, count, at }
   markSet: "symbols",        // what marked cells show: see marks.js
   inProgress: null,          // an unfinished Play puzzle: { diff, seed, marks, hearts, … }
 });

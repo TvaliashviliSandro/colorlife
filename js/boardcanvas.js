@@ -44,7 +44,7 @@ export function createBoardCanvas(canvas) {
     const r = o.results?.get(k) || (o.flags?.has(k) ? "wrong" : null);
     if (r === "wrong" && far) return "die";
     const m = o.marks?.get(k);
-    if (m === "born" && !far && markSet().bornFlag) return "empty";   // the flag is drawn on an empty square
+    if (m === "born" && !far && markSet().bornShape) return "empty";   // the shape is drawn on an empty square
     if (m) return m;
     if (r === "missed") return missedDeath(k) ? "die" : "born";
     const out = o.outcome?.get(k);
@@ -122,13 +122,13 @@ export function createBoardCanvas(canvas) {
     const x0 = Math.max(0, Math.floor(-ox / cell)), x1 = Math.min(W, Math.ceil((vw - ox) / cell));
     const y0 = Math.max(0, Math.floor(-oy / cell)), y1 = Math.min(H, Math.ceil((vh - oy) / cell));
     const gap = Math.max(1, cell * 0.08), s = cell - gap, rad = cell >= 10 ? s * 0.22 : 0;
-    const detail = cell >= 14, flags = markSet().bornFlag;
+    const detail = cell >= 14, flags = markSet().bornShape;
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
       const k = x + "," + y, sx = ox + x * cell + gap / 2, sy = oy + y * cell + gap / 2;
       ctx.fillStyle = col[fill(k, false)];
       if (rad) { ctx.beginPath(); ctx.roundRect(sx, sy, s, s, rad); ctx.fill(); }
       else ctx.fillRect(sx, sy, s, s);
-      if (flags && o.marks?.get(k) === "born") drawFlag(sx, sy, s);
+      if (flags && o.marks?.get(k) === "born") drawBorn(sx, sy, s);
       if (detail) decorate(k, x, y, sx, sy, s);
     }
   }
@@ -138,16 +138,9 @@ export function createBoardCanvas(canvas) {
     const cx = sx + s / 2, cy = sy + s / 2, g = s * 0.2;
     const m = o.marks?.get(k);
     ctx.lineCap = "round";
-    if (m && !(m === "born" && markSet().bornFlag)) {   // the player's chosen symbol set (see marks.js)
-      const set = markSet();
-      if (set.emoji) {
-        ctx.font = `${Math.round(s * 0.5)}px system-ui, sans-serif`;
-        ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillText(set[m], cx, cy + 1);
-      } else {
-        const img = markImage(m, redraw);
-        if (img) ctx.drawImage(img, cx - s * 0.24, cy - s * 0.24, s * 0.48, s * 0.48);
-      }
+    if (m && !(m === "born" && markSet().bornShape)) {   // the player's chosen symbol set (see marks.js)
+      const img = markImage(m, redraw);
+      if (img) ctx.drawImage(img, cx - s * 0.24, cy - s * 0.24, s * 0.48, s * 0.48);
     }
     const out = o.outcome?.get(k);
     if (out) ring(sx, sy, s, col[out], Math.max(2, s * 0.08), false);
@@ -172,17 +165,13 @@ export function createBoardCanvas(canvas) {
     }
   }
 
-  // "Flags" symbol set: a born cell is a big yellow flag, not a block.
-  function drawFlag(sx, sy, s) {
-    ctx.fillStyle = ctx.strokeStyle = col.born;
-    ctx.lineWidth = Math.max(1, s * 0.09);
-    ctx.lineCap = "round";
-    const x = sx + s * 0.25;
-    ctx.beginPath(); ctx.moveTo(x, sy + s * 0.9); ctx.lineTo(x, sy + s * 0.1); ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(x, sy + s * 0.12); ctx.lineTo(sx + s * 0.88, sy + s * 0.12);
-    ctx.lineTo(sx + s * 0.7, sy + s * 0.33); ctx.lineTo(sx + s * 0.88, sy + s * 0.54); ctx.lineTo(x, sy + s * 0.54);
-    ctx.closePath(); ctx.fill();
+  // Shape symbol sets (Flags, Sparkle…): a born cell is a big yellow shape, not a block.
+  // Small cells get a plain dot until the picture has loaded.
+  function drawBorn(sx, sy, s) {
+    const img = markImage("born", redraw, col.born);
+    if (img) { ctx.drawImage(img, sx + s * 0.06, sy + s * 0.06, s * 0.88, s * 0.88); return; }
+    ctx.fillStyle = col.born;
+    ctx.beginPath(); ctx.arc(sx + s / 2, sy + s / 2, s * 0.3, 0, Math.PI * 2); ctx.fill();
   }
 
   function ring(sx, sy, s, color, lw, dashed) {

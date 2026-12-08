@@ -10,7 +10,8 @@ import { MARK_SETS, markSet, setMarkSet, markHTML } from "./marks.js";
 import { key, parse, neighbours, step } from "./life.js";
 import * as store from "./store.js";
 import { THEMES, APPEARANCES, FREE, applyTheme, previewVars } from "./themes.js";
-import { openPlayground, closePlayground } from "./playground.js";
+import { openPlayground, closePlayground, playgroundCells, loadPattern } from "./playground.js";
+import { encode, decode, patternLink, readPatternLink, cleanName, SHARE_MAX_CELLS } from "./patterns.js";
 import { createSim } from "./sim.js";
 import { icon, hydrateIcons } from "./icons.js";
 import { canRemind, askReminderPermission, scheduleReminders } from "./notify.js";
@@ -32,6 +33,7 @@ hydrateIcons();
 const S = store.load();
 applyTheme(S.theme);
 setMarkSet(S.markSet);
+S.markSet = markSet().id;     // sets that were removed fall back to Symbols
 store.save(S);
 
 let G = null;              // the puzzle / run being played
@@ -1764,6 +1766,109 @@ $("playgroundBtn").onclick = () => {
   }
 };
 
+// ---------- Playground patterns: save them, share them as a link ----------
+const MAX_SAVED = 40;
+const escapeHTML = (t) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+// A tiny picture of a pattern for the list.
+function patternThumb(cells) {
+  const cv = document.createElement("canvas"), size = 44, dpr = window.devicePixelRatio || 1;
+  cv.width = cv.height = size * dpr; cv.className = "pattern-thumb";
+  let w = 1, h = 1;
+  for (const k of cells) { const [x, y] = k.split(",").map(Number); w = Math.max(w, x + 1); h = Math.max(h, y + 1); }
+  const c = cv.getContext("2d"), f = Math.min(size / w, size / h) * dpr;
+  c.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--live").trim() || "#333";
+  const ox = (size * dpr - w * f) / 2, oy = (size * dpr - h * f) / 2;
+  for (const k of cells) { const [x, y] = k.split(",").map(Number); c.fillRect(ox + x * f, oy + y * f, Math.max(1, f - (f > 3 ? 1 : 0)), Math.max(1, f - (f > 3 ? 1 : 0))); }
+  return cv;
+}
+
+function renderPatterns() {
+  const box = $("patternList");
+  box.innerHTML = "";
+  if (!S.patterns.length) { box.innerHTML = `<p class="pattern-empty">Draw something, name it and press Save.</p>`; return; }
+  S.patterns.forEach((p, i) => {
+    const row = document.createElement("div");
+    row.className = "pattern-row";
+    const open = document.createElement("button");
+    open.className = "pattern-open-btn";
+    open.appendChild(patternThumb(decode(p.rle) || new Set()));
+    open.insertAdjacentHTML("beforeend", `<span><b>${escapeHTML(p.name)}</b><small>${p.count} cells</small></span>`);
+    open.onclick = () => { loadPattern(decode(p.rle)); $("patternsModal").hidden = true; toast(`Loaded "${p.name}"`); };
+    const share = document.createElement("button");
+    share.className = "icon-btn"; share.setAttribute("aria-label", "Share"); share.innerHTML = icon("share");
+    share.onclick = () => sharePattern(p.rle, p.name, p.count);
+    const del = document.createElement("button");
+    del.className = "icon-btn"; del.setAttribute("aria-label", "Delete"); del.innerHTML = icon("trash");
+    del.onclick = () => {
+      if (del.classList.contains("confirm")) { S.patterns.splice(i, 1); store.save(S); renderPatterns(); return; }
+      del.classList.add("confirm"); del.innerHTML = "Delete?";
+    };
+    row.append(open, share, del);
+    box.appendChild(row);
+  });
+}
+
+async function sharePattern(rle, name, count) {
+  if (!rle) { toast("Draw a pattern first"); return; }
+  if (count > SHARE_MAX_CELLS) { toast(`Too big to share: keep it under ${SHARE_MAX_CELLS} cells`, 2600); return; }
+  const url = patternLink(rle, name);
+  const title = name ? `"${name}"` : "this pattern";
+  const text = `I drew ${title} in Color Life. Tap to watch it come alive:`;
+  const native = window.Capacitor?.Plugins?.Share;
+  try {
+    if (native) { await native.share({ title: "Color Life pattern", text, url, dialogTitle: "Share your pattern" }); return; }
+    if (navigator.share) { await navigator.share({ title: "Color Life pattern", text, url }); return; }
+  } catch (e) {
+    if (/cancel|abort/i.test(String(e?.message || e?.name))) return;
+  }
+  copyText(`${text} ${url}`, "Link copied: send it to a friend");
+}
+
+$("pgShare").onclick = () => {
+  const p = encode(playgroundCells());
+  sharePattern(p.rle, "", p.count);
+};
+$("pgSaved").onclick = () => {
+  $("patternName").value = "";
+  $("patternLinkInput").value = "";
+  renderPatterns();
+  $("patternsModal").hidden = false;
+};
+$("patternsClose").onclick = () => ($("patternsModal").hidden = true);
+$("patternSave").onclick = () => {
+  const p = encode(playgroundCells());
+  if (!p.count) { toast("Draw a pattern first"); return; }
+  if (p.count > 20000) { toast("Too big to save", 2200); return; }
+  const name = cleanName($("patternName").value) || `Pattern ${S.patterns.length + 1}`;
+  S.patterns.unshift({ name, rle: p.rle, count: p.count, at: Date.now() });
+  S.patterns.length = Math.min(S.patterns.length, MAX_SAVED);
+  store.save(S);
+  $("patternName").value = "";
+  renderPatterns();
+  toast(`Saved "${name}"`);
+};
+$("patternOpen").onclick = () => {
+  const r = readPatternLink($("patternLinkInput").value);
+  if (!r) { toast("That doesn't look like a pattern link", 2200); return; }
+  loadPattern(r.cells);
+  $("patternsModal").hidden = true;
+  toast(r.name ? `Opened "${r.name}"` : "Pattern opened");
+};
+
+// Opened from a shared link (web): start the playground with the friend's pattern.
+function openSharedPattern() {
+  if (!location.hash.includes("pattern=")) return false;
+  const r = readPatternLink(location.hash);
+  history.replaceState(history.state, "", location.pathname + location.search);   // keep the screen history
+  if (!r) { toast("That pattern link is broken", 2200); return false; }
+  S.seenPlayground = true;
+  $("playgroundBtn").onclick();
+  loadPattern(r.cells);
+  toast(r.name ? `A friend's pattern: "${r.name}". Press Start` : "A friend's pattern. Press Start", 3200);
+  return true;
+}
+
 // ---------- How to play (home button and the ? in the game bar) ----------
 function openRules() {
   if (current === "game" && G?.mode === "rush" && !G.rush.over) G.rush.pausedAt = Date.now();   // pause the clock
@@ -1990,7 +2095,8 @@ if (NATIVE) {
   $("shop").querySelector(".bar-title span").textContent = "Coins for abilities, continues and themes";
 }
 show("home");
-if (!S.seenIntro) showIntro(0);
+if (openSharedPattern()) { /* a friend's link: straight to their pattern, the intro waits for next time */ }
+else if (!S.seenIntro) showIntro(0);
 else if (!S.seenSetup) showSetup();          // players from before Settings existed: show the new choices once
 scheduleReminders(S, store.today());
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { scheduleReminders(S, store.today()); if (current === "home") refreshHome(); } });

@@ -295,3 +295,22 @@ export function closePlayground() {
   open = false;
   if (ready) stop();     // nothing to stop if the playground was never opened
 }
+
+// ---------- Saved and shared patterns (see patterns.js) ----------
+export const playgroundCells = () => live;
+
+// Replace the board with a pattern (top-left at 0,0) and fit it on screen.
+export function loadPattern(cells) {
+  if (!ready) return false;
+  stop();
+  live = new Set(cells);
+  history.length = 0;
+  gen = 0;
+  let w = 1, h = 1;
+  for (const k of live) { const [x, y] = parse(k); w = Math.max(w, x + 1); h = Math.max(h, y + 1); }
+  const v = viewSize();
+  setCell(Math.min(40, (v.w * 0.8) / (w + 2), (v.h * 0.8) / (h + 2)), 0, 0);
+  camX = w / 2 - v.w / cell / 2; camY = h / 2 - v.h / cell / 2;
+  changed();
+  return true;
+}
